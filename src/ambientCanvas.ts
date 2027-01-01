@@ -50,6 +50,11 @@ interface GlassDrop {
   slideMorph: number;
   alpha: number;
   wobblePhase: number;
+  /** Per-drop unique organic shape variations */
+  skewX: number;
+  topFullness: number;
+  bottomBulge: number;
+  lobeWidth: number;
   trail: Array<{ x: number; y: number; r: number }>;
 }
 
@@ -716,6 +721,10 @@ export class AmbientCanvas {
       slideMorph: 0,
       alpha: isBig ? 0.78 + Math.random() * 0.18 : 0.5 + Math.random() * 0.28,
       wobblePhase: Math.random() * Math.PI * 2,
+      skewX: (Math.random() - 0.5) * 0.26,
+      topFullness: 0.78 + Math.random() * 0.28,
+      bottomBulge: 0.88 + Math.random() * 0.24,
+      lobeWidth: 0.92 + Math.random() * 0.2,
       trail: [],
     };
   }
@@ -1168,8 +1177,8 @@ export class AmbientCanvas {
   }
 
   /**
-   * Continuous smooth organic raindrop path interpolated by d.slideMorph (0 = resting -> 1 = mildly sliding).
-   * Eliminates any abrupt jump when a drop begins to glide down the glass.
+   * Continuous smooth organic raindrop path interpolated by d.slideMorph (0 = resting -> 1 = sliding).
+   * Each drop has unique organic asymmetry, and sliding pulls mass into a tighter, fuller lower curve.
    */
   private traceOrganicDropPath(
     ctx: CanvasRenderingContext2D,
@@ -1183,37 +1192,46 @@ export class AmbientCanvas {
     const y = d.y + offsetY;
     const m = d.slideMorph; // 0..1 smooth easing
 
-    const topH = ry * (1.0 + m * 0.26); // mild elongation when sliding
-    const botH = ry * (1.03 + m * 0.06);
-    const upperCtrlX = rx * (0.9 - m * 0.28); // gently narrows top shoulder as it moves
-    const midCtrlX = rx * (1.06 + m * 0.03);
-    const wobble = Math.sin(d.y * 0.06 + d.wobblePhase) * rx * 0.11 * m;
-    const lean = Math.sin(d.wobblePhase) * rx * 0.06 * (1 - m) - wobble * 0.45;
+    const topH = ry * (0.96 * d.topFullness + m * 0.28);
+    const botH = ry * (1.02 * d.bottomBulge + m * 0.08);
+    const sideW = rx * d.lobeWidth;
+    const upperCtrlX = sideW * (0.86 * d.topFullness - m * 0.26);
+    // Push widest bulge lower and tighten bottom radius as drop slides (gravity accumulation)
+    const widestY = botH * (0.16 + m * 0.26);
+    const sideAnchorY = botH * (0.72 + m * 0.08);
+    const botCtrlX = sideW * (0.58 + m * 0.16);
+    const botCtrlY = botH * (1.05 + m * 0.04);
+
+    const wobble = Math.sin(d.y * 0.06 + d.wobblePhase) * rx * 0.1 * m;
+    const asym = d.skewX * rx;
+    const topLean = asym * (1 - m * 0.4) - wobble * 0.45;
+    const rightScale = 1 + d.skewX * 0.35;
+    const leftScale = 1 - d.skewX * 0.35;
 
     ctx.beginPath();
-    ctx.moveTo(x + lean, y - topH);
+    ctx.moveTo(x + topLean, y - topH);
     ctx.bezierCurveTo(
-      x + upperCtrlX + wobble * 0.3,
-      y - topH * (0.86 - m * 0.28),
-      x + midCtrlX + wobble,
-      y + botH * 0.12,
-      x + rx * 0.86 + wobble * 0.5,
-      y + botH * 0.7
+      x + upperCtrlX * rightScale + wobble * 0.25,
+      y - topH * (0.84 - m * 0.3),
+      x + sideW * (1.04 + m * 0.06) * rightScale + wobble,
+      y + widestY,
+      x + sideW * (0.88 + m * 0.04) * rightScale + wobble * 0.5,
+      y + sideAnchorY
     );
     ctx.bezierCurveTo(
-      x + rx * 0.52 + wobble * 0.2,
-      y + botH * 1.05,
-      x - rx * 0.52 + wobble * 0.2,
-      y + botH * 1.05,
-      x - rx * 0.86 + wobble * 0.5,
-      y + botH * 0.7
+      x + botCtrlX * rightScale + wobble * 0.2,
+      y + botCtrlY,
+      x - botCtrlX * leftScale + wobble * 0.2,
+      y + botCtrlY,
+      x - sideW * (0.88 + m * 0.04) * leftScale + wobble * 0.5,
+      y + sideAnchorY
     );
     ctx.bezierCurveTo(
-      x - midCtrlX + wobble,
-      y + botH * 0.12,
-      x - upperCtrlX + wobble * 0.3,
-      y - topH * (0.86 - m * 0.28),
-      x + lean,
+      x - sideW * (1.04 + m * 0.06) * leftScale + wobble,
+      y + widestY,
+      x - upperCtrlX * leftScale + wobble * 0.25,
+      y - topH * (0.84 - m * 0.3),
+      x + topLean,
       y - topH
     );
     ctx.closePath();
@@ -1349,7 +1367,28 @@ export class AmbientCanvas {
       }
 
       // B2. Real convex-lens pixel magnification of the Live2D character underneath
+      // Respect the bust-up curved brooch clip-path so hidden pixels below the brooch never appear!
+      const stageEl = avatarCanvas?.closest(".avatar-stage") as HTMLElement | null;
+      const isBroochClipped =
+        stageEl &&
+        (stageEl.dataset.bustFrame === "brooch" || stageEl.dataset.bustFrame === "curve");
+      let insideVisibleAvatar = true;
+      if (isBroochClipped && avatarRect && avatarRect.width > 0 && avatarRect.height > 0) {
+        const nx = (d.x - avatarRect.left) / avatarRect.width;
+        const ny = (d.y - avatarRect.top) / avatarRect.height;
+        // Quadratic Bezier clip curve from (0.185, 0.85) -> ctrl(0.5, 1.1167) -> (0.815, 0.85)
+        let maxNy = 0.85;
+        if (nx > 0.185 && nx < 0.815) {
+          const u = (nx - 0.185) / (0.815 - 0.185);
+          maxNy = 0.85 + 2 * u * (1 - u) * (1.1167 - 0.85);
+        }
+        if (ny > maxNy - 0.01) {
+          insideVisibleAvatar = false;
+        }
+      }
+
       if (
+        insideVisibleAvatar &&
         avatarCanvas &&
         avatarRect &&
         avatarRect.width > 0 &&
@@ -1613,109 +1652,52 @@ export class AmbientCanvas {
       bg.fillStyle = topHeat;
       bg.fillRect(0, 0, this.width, this.height * 0.48);
 
-      // Real optical refractive heat-haze distortion (陽炎) warping the actual background + sky + lower avatar!
+      // Real optical refractive heat-haze distortion (陽炎) rendered on bgCanvas (BEHIND character!)
+      // Keeps character 100% opaque and strictly respects the bust-up brooch clip!
       if (this.width > 0 && this.height > 0) {
-        const hazeTop = Math.floor(this.height * 0.56);
+        const hazeTop = Math.floor(this.height * 0.54);
         const hazeH = this.height - hazeTop;
         const stripH = 4;
-
-        const tScaleX = this.themeBgCanvas.width / this.width;
         const tScaleY = this.themeBgCanvas.height / this.height;
-        const bScaleX = this.bgCanvas.width / this.width;
-        const bScaleY = this.bgCanvas.height / this.height;
 
-        const avatarCanvas = this.getAvatarCanvas();
-        const avatarRect =
-          avatarCanvas && avatarCanvas.width > 0 && avatarCanvas.height > 0
-            ? avatarCanvas.getBoundingClientRect()
-            : null;
-
-        fg.save();
+        bg.save();
         for (let y = hazeTop; y < this.height; y += stripH) {
           const depth = (y - hazeTop) / hazeH; // 0 at top of haze -> 1 at bottom
-          const strength = depth * depth; // stronger shimmer closer to hot ground/sill
+          const strength = depth * depth;
           const dx =
-            (Math.sin(y * 0.065 + t * 5.6) * 3.8 + Math.sin(y * 0.14 - t * 3.9) * 1.6) * strength;
-          const dy = Math.cos(y * 0.085 + t * 4.8) * 1.4 * strength;
-          const alpha = Math.min(0.82, depth * 0.85);
+            (Math.sin(y * 0.068 + t * 5.8) * 4.5 + Math.sin(y * 0.15 - t * 4.1) * 1.9) * strength;
+          const dy = Math.cos(y * 0.09 + t * 4.9) * 1.8 * strength;
+          const alpha = Math.min(0.95, depth * 1.05);
 
-          fg.globalAlpha = alpha;
-
-          // 1. Displaced theme background / custom photo strip
-          const tsy = Math.max(0, Math.min(this.themeBgCanvas.height - stripH * tScaleY, (y + dy) * tScaleY));
+          bg.globalAlpha = alpha;
+          const tsy = Math.max(
+            0,
+            Math.min(this.themeBgCanvas.height - stripH * tScaleY, (y + dy) * tScaleY)
+          );
           try {
-            fg.drawImage(
+            bg.drawImage(
               this.themeBgCanvas,
               0,
               tsy,
               this.themeBgCanvas.width,
               Math.max(1, stripH * tScaleY),
-              dx,
+              dx - 6,
               y,
-              this.width,
+              this.width + 12,
               stripH + 1
             );
           } catch {
             // ignore edge clamp
-          }
-
-          // 2. Displaced sky/particles layer strip
-          const bsy = Math.max(0, Math.min(this.bgCanvas.height - stripH * bScaleY, (y + dy) * bScaleY));
-          try {
-            fg.drawImage(
-              this.bgCanvas,
-              0,
-              bsy,
-              this.bgCanvas.width,
-              Math.max(1, stripH * bScaleY),
-              dx,
-              y,
-              this.width,
-              stripH + 1
-            );
-          } catch {
-            // ignore edge clamp
-          }
-
-          // 3. Displaced lower avatar strip if character overlaps this scanline
-          if (
-            avatarCanvas &&
-            avatarRect &&
-            avatarRect.width > 0 &&
-            avatarRect.height > 0 &&
-            y + stripH > avatarRect.top &&
-            y < avatarRect.bottom
-          ) {
-            const aScaleY = avatarCanvas.height / avatarRect.height;
-            const asy = (y + dy - avatarRect.top) * aScaleY;
-            const ash = stripH * aScaleY;
-            if (asy >= 0 && asy + ash <= avatarCanvas.height) {
-              try {
-                fg.drawImage(
-                  avatarCanvas,
-                  0,
-                  asy,
-                  avatarCanvas.width,
-                  Math.max(1, ash),
-                  avatarRect.left + dx,
-                  y,
-                  avatarRect.width,
-                  stripH + 1
-                );
-              } catch {
-                // ignore edge clamp
-              }
-            }
           }
         }
-        fg.restore();
+        bg.restore();
 
-        // Subtle warm thermal air sheen near the very bottom
-        const botHeat = fg.createLinearGradient(0, this.height * 0.78, 0, this.height);
+        // Subtle warm thermal air luminance near the bottom horizon (behind character)
+        const botHeat = bg.createLinearGradient(0, this.height * 0.72, 0, this.height);
         botHeat.addColorStop(0, "rgba(254, 215, 170, 0)");
-        botHeat.addColorStop(1, "rgba(254, 215, 170, 0.14)");
-        fg.fillStyle = botHeat;
-        fg.fillRect(0, this.height * 0.78, this.width, this.height * 0.22);
+        botHeat.addColorStop(1, "rgba(254, 215, 170, 0.2)");
+        bg.fillStyle = botHeat;
+        bg.fillRect(0, this.height * 0.72, this.width, this.height * 0.28);
       }
     }
   }
