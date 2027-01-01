@@ -347,7 +347,7 @@ body,
   transform: translate(-50%, -6px);
 }
 
-/* Live2D Stage */
+/* Live2D Stage — constant bottom anchor across app, chat, preview, and live wallpaper so position never shifts */
 .avatar-stage-wrap {
   position: absolute;
   inset: 0;
@@ -355,16 +355,7 @@ body,
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 128px);
-  transition: padding-bottom 0.35s ease;
-}
-
-.wallpaper-shell.wallpaper-only .avatar-stage-wrap {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
-}
-
-.wallpaper-shell.chat-open .avatar-stage-wrap {
-  padding-bottom: 44dvh;
+  padding-bottom: 28px;
 }
 
 .avatar-stage {
@@ -1309,13 +1300,18 @@ body,
 
 .wallpaper-shell.layout-edit-mode .hud-dock,
 .wallpaper-shell.layout-edit-mode .exit-lock-preview-btn,
-.wallpaper-shell.layout-edit-mode .restore-hud-btn,
-.wallpaper-shell.layout-edit-mode .ambient-comment-card {
+.wallpaper-shell.layout-edit-mode .restore-hud-btn {
   display: none !important;
 }
 
-.wallpaper-shell.layout-edit-mode .avatar-stage-wrap {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+.wallpaper-shell.layout-edit-mode .ambient-comment-card {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  touch-action: none;
+  cursor: ns-resize;
+  z-index: 25;
+  outline: 2px dashed rgba(56, 189, 248, 0.9);
+  outline-offset: 3px;
 }
 
 .wallpaper-shell.layout-edit-mode .avatar-stage {

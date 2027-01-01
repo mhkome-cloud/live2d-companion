@@ -34,6 +34,7 @@ import androidx.webkit.WebViewAssetLoader
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private var topBarView: LinearLayout? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
@@ -68,8 +69,7 @@ class MainActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val root = android.widget.FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0F172A"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -80,26 +80,28 @@ class MainActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#111827"))
+            setBackgroundColor(Color.parseColor("#CC111827"))
             setPadding(dp(16), dp(14), dp(16), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
             )
         }
+        topBarView = topBar
 
-        // Safely push topBar below the status bar / camera cutout on Android 15+ edge-to-edge displays
+        // Safely push floating topBar below status bar / cutout while keeping WebView 100% full-screen
+        // so app viewport matches LuminaWallpaperService 1:1 with zero vertical offset!
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val sys = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             topBar.setPadding(
                 dp(16) + sys.left,
-                sys.top + dp(12),
+                sys.top + dp(10),
                 dp(16) + sys.right,
-                dp(12)
+                dp(10)
             )
-            root.setPadding(0, 0, 0, sys.bottom)
             insets
         }
 
@@ -123,10 +125,9 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(setWallpaperBtn)
 
         webView = WebView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(Color.parseColor("#0F172A"))
             settings.apply {
@@ -185,8 +186,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        root.addView(topBar)
+        // Add WebView first (100% full screen), then overlay floating topBar on top
         root.addView(webView)
+        root.addView(topBar)
         setContentView(root)
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html?androidApp=1")
@@ -228,6 +230,13 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getSettings(): String {
             return WallpaperPrefs.getSettingsJson(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun setTopBarVisible(visible: Boolean) {
+            runOnUiThread {
+                topBarView?.visibility = if (visible) android.view.View.VISIBLE else android.view.View.GONE
+            }
         }
     }
 }

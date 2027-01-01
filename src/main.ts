@@ -59,6 +59,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     eye: ["blink", "bye"],
   },
   ambientCommentEnabled: true,
+  ambientCommentY: 28.5,
   aiAmbientEnabled: true,
   theme: "auto",
   dayNightMode: "auto",
@@ -133,6 +134,7 @@ declare global {
     AndroidWallpaperBridge?: {
       saveSettings(json: string): void;
       getSettings(): string;
+      setTopBarVisible?(visible: boolean): void;
     };
     __luminaApplyConfig?: (json: string) => void;
     __luminaTouch?: (type: "down" | "move" | "tap" | "doubletap", nx: number, ny: number) => void;
@@ -429,7 +431,7 @@ class LuminaApp {
   private layoutEditMode = false;
   private moonDragHandleEl!: HTMLElement;
   private layoutEditScaleEl!: HTMLElement;
-  private activeDragTarget: "avatar" | "moon" | null = null;
+  private activeDragTarget: "avatar" | "moon" | "comment" | null = null;
   private dragStartX = 0;
   private dragStartY = 0;
   private dragOrigOffsetX = 0;
@@ -802,7 +804,7 @@ class LuminaApp {
             <span class="moon-drag-label">月をドラッグ</span>
           </div>
           <div class="layout-edit-toolbar">
-            <div class="layout-edit-hint">🖐️ キャラと月を直接ドラッグで移動できます</div>
+            <div class="layout-edit-hint">🖐️ キャラ・月・通知コメントをドラッグで移動できます</div>
             <div class="layout-edit-actions">
               <button type="button" class="edit-tool-btn" data-action="edit-scale-down">－ 縮小</button>
               <span class="layout-edit-scale">90%</span>
@@ -1000,6 +1002,7 @@ class LuminaApp {
 
   private updateAmbientComment(): void {
     if (!this.ambientCommentCardEl) return;
+    this.applyAmbientCommentPosition();
     if (this.chatNoticeTimer !== null) return;
     if (!this.settings.ambientCommentEnabled) {
       this.ambientCommentCardEl.classList.add("hidden");
@@ -1602,7 +1605,7 @@ class LuminaApp {
           ※ 位置・サイズ・表示範囲はキャラクターごとに自動で記憶されます。
         </div>
         <button type="button" class="direct-edit-btn" data-action="enter-layout-edit">
-          🖐️ 画面上で直接配置（キャラ・月をドラッグ）
+          🖐️ 画面上で直接配置（キャラ・月・通知コメント）
         </button>
         <div class="preset-row">
           ${Object.entries(LAYOUT_PRESETS)
@@ -1817,6 +1820,12 @@ class LuminaApp {
     }
   }
 
+  private applyAmbientCommentPosition(): void {
+    if (!this.ambientCommentCardEl) return;
+    const yPct = Math.max(8, Math.min(78, this.settings.ambientCommentY ?? 28.5));
+    this.ambientCommentCardEl.style.top = `${yPct.toFixed(1)}%`;
+  }
+
   private updateMoonHandlePosition(): void {
     if (!this.moonDragHandleEl) return;
     const xPct = Math.max(8, Math.min(92, this.settings.moonX * 100));
@@ -1829,11 +1838,13 @@ class LuminaApp {
     this.layoutEditMode = enabled;
     this.activeDragTarget = null;
     this.shell.classList.toggle("layout-edit-mode", enabled);
+    window.AndroidWallpaperBridge?.setTopBarVisible?.(!enabled);
     if (enabled) {
       this.setDrawers(false, false);
       this.shell.classList.add("lock-preview");
       this.updateMockLockHeader();
       this.updateMoonHandlePosition();
+      this.applyAmbientCommentPosition();
       if (this.layoutEditScaleEl) {
         this.layoutEditScaleEl.textContent = `${Math.round(this.settings.scale * 100)}%`;
       }
@@ -2074,6 +2085,16 @@ class LuminaApp {
       this.moonDragHandleEl.setPointerCapture?.(e.pointerId);
     });
 
+    this.ambientCommentCardEl.addEventListener("pointerdown", (e) => {
+      if (!this.layoutEditMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.activeDragTarget = "comment";
+      this.dragStartY = e.clientY;
+      this.dragOrigOffsetY = this.settings.ambientCommentY ?? 28.5;
+      this.ambientCommentCardEl.setPointerCapture?.(e.pointerId);
+    });
+
     window.addEventListener("pointermove", (e) => {
       if (!this.layoutEditMode || !this.activeDragTarget) return;
       e.preventDefault();
@@ -2091,6 +2112,12 @@ class LuminaApp {
         this.settings.moonY = Number(ny.toFixed(3));
         this.ambient.setMoonPosition(this.settings.moonX, this.settings.moonY);
         this.updateMoonHandlePosition();
+      } else if (this.activeDragTarget === "comment") {
+        const dyPct = ((e.clientY - this.dragStartY) / Math.max(1, window.innerHeight)) * 100;
+        this.settings.ambientCommentY = Number(
+          Math.max(8, Math.min(78, this.dragOrigOffsetY + dyPct)).toFixed(1)
+        );
+        this.applyAmbientCommentPosition();
       }
     });
 
@@ -2128,16 +2155,20 @@ class LuminaApp {
         this.setDrawers(false, true);
       } else if (action === "wallpaper-only") {
         this.setWallpaperOnly(true);
+        window.AndroidWallpaperBridge?.setTopBarVisible?.(false);
       } else if (action === "exit-wallpaper-only") {
         this.shell.classList.remove("lock-preview");
         this.setWallpaperOnly(false);
+        window.AndroidWallpaperBridge?.setTopBarVisible?.(true);
       } else if (action === "enter-lock-preview") {
         this.setWallpaperOnly(true);
         this.shell.classList.add("lock-preview");
+        window.AndroidWallpaperBridge?.setTopBarVisible?.(false);
         this.updateMockLockHeader();
       } else if (action === "exit-lock-preview") {
         this.shell.classList.remove("lock-preview");
         this.setWallpaperOnly(false);
+        window.AndroidWallpaperBridge?.setTopBarVisible?.(true);
       } else if (action === "enter-layout-edit") {
         this.setLayoutEditMode(true);
       } else if (action === "exit-layout-edit") {
@@ -2165,10 +2196,12 @@ class LuminaApp {
         this.settings.offsetY = def.offsetY;
         this.settings.moonX = DEFAULT_SETTINGS.moonX;
         this.settings.moonY = DEFAULT_SETTINGS.moonY;
+        this.settings.ambientCommentY = DEFAULT_SETTINGS.ambientCommentY;
         this.applyStageTransform();
         this.syncCurrentCharacterLayout();
         this.ambient.setMoonPosition(this.settings.moonX, this.settings.moonY);
         this.updateMoonHandlePosition();
+        this.applyAmbientCommentPosition();
         saveSettings(this.settings);
         if (this.layoutEditScaleEl) {
           this.layoutEditScaleEl.textContent = `${Math.round(this.settings.scale * 100)}%`;
