@@ -89,6 +89,7 @@ export interface AppSettings {
   trackPointer: boolean;
   eyeAutoGaze: boolean;
   wakeReactionEnabled: boolean;
+  ambientCommentEnabled: boolean;
   theme: BackgroundThemeId;
   dayNightMode: DayNightMode;
   particlesEnabled: boolean;

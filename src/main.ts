@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   trackPointer: true,
   eyeAutoGaze: false,
   wakeReactionEnabled: true,
+  ambientCommentEnabled: true,
   theme: "auto",
   dayNightMode: "auto",
   particlesEnabled: true,
@@ -305,6 +306,10 @@ class LuminaApp {
   private clockStatusEl!: HTMLElement;
   private mockLockClockEl!: HTMLElement;
   private mockLockDateEl!: HTMLElement;
+  private ambientCommentCardEl!: HTMLElement;
+  private ambientCommentAuthorEl!: HTMLElement;
+  private ambientCommentTagEl!: HTMLElement;
+  private ambientCommentTextEl!: HTMLElement;
   private bubbleEl!: HTMLElement;
   private stageEl!: HTMLElement;
   private avatarHostEl!: HTMLElement;
@@ -554,6 +559,14 @@ class LuminaApp {
           <div class="clock-status-pill"></div>
         </header>
 
+        <aside class="ambient-comment-card" aria-live="polite">
+          <div class="ambient-comment-head">
+            <span class="ambient-comment-author">ミナ</span>
+            <span class="ambient-comment-tag">いまの空</span>
+          </div>
+          <div class="ambient-comment-text"></div>
+        </aside>
+
         <div class="speech-bubble" role="status" aria-live="polite"></div>
 
         <main class="avatar-stage-wrap">
@@ -660,7 +673,6 @@ class LuminaApp {
             <div class="mock-lock-widget">
               <div class="mock-lock-clock-big">21:56</div>
               <div class="mock-lock-date-weather">1月1日（金） ❄️ 0°C</div>
-              <div class="mock-lock-forecast">ロック画面プレビュー（指紋認証と時計の重なり確認）</div>
             </div>
           </div>
 
@@ -722,6 +734,10 @@ class LuminaApp {
     this.clockStatusEl = root.querySelector(".clock-status-pill")!;
     this.mockLockClockEl = root.querySelector(".mock-lock-clock-big")!;
     this.mockLockDateEl = root.querySelector(".mock-lock-date-weather")!;
+    this.ambientCommentCardEl = root.querySelector(".ambient-comment-card")!;
+    this.ambientCommentAuthorEl = root.querySelector(".ambient-comment-author")!;
+    this.ambientCommentTagEl = root.querySelector(".ambient-comment-tag")!;
+    this.ambientCommentTextEl = root.querySelector(".ambient-comment-text")!;
     this.bubbleEl = root.querySelector(".speech-bubble")!;
     this.stageEl = root.querySelector(".avatar-stage")!;
     this.avatarHostEl = root.querySelector(".avatar-canvas-host")!;
@@ -777,6 +793,130 @@ class LuminaApp {
     this.ambient?.setTemperatureEffect(temp);
     this.ambient?.setRainChromaticEnabled(this.settings.rainChromaticEnabled);
     this.updateMockLockHeader();
+    this.updateAmbientComment();
+  }
+
+  private updateAmbientComment(): void {
+    if (!this.ambientCommentCardEl) return;
+    if (!this.settings.ambientCommentEnabled) {
+      this.ambientCommentCardEl.classList.add("hidden");
+      return;
+    }
+    this.ambientCommentCardEl.classList.remove("hidden");
+
+    const charId = this.settings.character;
+    const meta = CHARACTER_META[charId];
+    const weather = this.getActiveWeatherEffect();
+    const temp = this.resolveTempEffect();
+    const isDay = this.resolveIsDay();
+    const moon = getMoonPhaseLabel(getMoonPhase(new Date()));
+    const hour = new Date().getHours();
+
+    this.ambientCommentAuthorEl.textContent = `${meta.name}`;
+    const weatherLabel =
+      this.settings.weatherMode === "auto" && this.weatherState.updatedAt > 0
+        ? `${getWeatherIcon(weather)} ${this.weatherState.label}${this.weatherState.temperatureC !== null ? ` ${this.weatherState.temperatureC}°C` : ""}`
+        : weather !== "off"
+          ? `${getWeatherIcon(weather)} ${WEATHER_OPTIONS.find((w) => w.id === weather)?.label ?? ""}`
+          : isDay
+            ? "☀️ いまの空"
+            : `${moon.icon} ${moon.name}`;
+    this.ambientCommentTagEl.textContent = weatherLabel;
+
+    // Pick a rich, natural comment matching the outdoor window atmosphere
+    const candidates: string[] = [];
+    if (temp === "freezing") {
+      candidates.push(
+        charId === "male"
+          ? "窓に霜が降りるくらい冷え込んでるな。暖かくして過ごせよ。"
+          : charId === "eye"
+            ? "氷点下だね…窓の隅に霜の結晶が浮かんでるよ❄️"
+            : "窓の端に霜が降りる寒さですね❄️ どうか暖かくしてお過ごしください。"
+      );
+    } else if (temp === "hot") {
+      candidates.push(
+        charId === "male"
+          ? "外は陽炎が出るほどの暑さだな。こまめに水分をとれよ！"
+          : charId === "eye"
+            ? "むわっと暑い日だね…冷たい飲み物、忘れないでね。"
+            : "陽炎が揺れるほどの暑さですね☀️ 水分補給を忘れずに！"
+      );
+    }
+
+    if (weather === "heavy_rain" || weather === "thunder") {
+      candidates.push(
+        charId === "male"
+          ? "かなり強い雨だな。窓越しに雨粒を眺めて、少し落ち着こうぜ。"
+          : charId === "eye"
+            ? "雨粒がガラスを伝って合体してるよ…ずっと見ていられるね。"
+            : "強い雨ですね🌧️ 屋内でホッとひと息つきましょうか。"
+      );
+    } else if (weather === "rain" || weather === "drizzle") {
+      candidates.push(
+        charId === "male"
+          ? "しとしと雨だな。外出するなら傘を忘れるなよ。"
+          : charId === "eye"
+            ? "窓の外は雨だよ。雨音ってちょっと落ち着くよね。"
+            : "雨粒が窓にきらめいていますね☔ 穏やかな時間になりますように。"
+      );
+    } else if (weather === "snow" || weather === "heavy_snow") {
+      candidates.push(
+        charId === "male"
+          ? "雪が舞ってるな。外に出るときは足元に気をつけろよ！"
+          : charId === "eye"
+            ? "雪の結晶、近くで見えるかな？きれいな景色だね❄️"
+            : "雪がきれいに舞っていますね❄️ 温かい飲み物でもいかがですか？"
+      );
+    } else if (weather === "fog") {
+      candidates.push(
+        charId === "male"
+          ? "あたり一面が霧に包まれてるな。移動のときは気をつけろよ。"
+          : charId === "eye"
+            ? "まっしろな霧だね…なんだか不思議な世界みたい。"
+            : "幻想的な霧の景色ですね🌫️ ゆっくり深呼吸したくなります。"
+      );
+    }
+
+    if (!isDay && (weather === "clear" || weather === "partly_cloudy" || weather === "off")) {
+      candidates.push(
+        charId === "male"
+          ? `今夜は${moon.name}がきれいだな。今日もお疲れさま。`
+          : charId === "eye"
+            ? `空に${moon.name}が出てるよ。静かな夜だね。`
+            : `今夜はきれいな${moon.name}が出ていますよ🌙 ゆっくり休んでくださいね。`
+      );
+    }
+
+    if (candidates.length === 0) {
+      if (hour >= 5 && hour < 11) {
+        candidates.push(
+          charId === "male"
+            ? "おはよう！今日も自分のペースでいこうぜ。"
+            : charId === "eye"
+              ? "おはよう…今日もいい一日にしようね。"
+              : "おはようございます！今日も素敵な一日になりますように♪"
+        );
+      } else if (hour >= 11 && hour < 17) {
+        candidates.push(
+          charId === "male"
+            ? "いい時間帯だな。ちょっと肩の力を抜いていこう。"
+            : charId === "eye"
+              ? "じーっ…今日もがんばってるの、ちゃんと見てるよ。"
+              : "穏やかな時間ですね♪ いつでも話しかけてくださいね。"
+        );
+      } else {
+        candidates.push(
+          charId === "male"
+            ? "今日も一日お疲れさま！ゆっくり休めよ。"
+            : charId === "eye"
+              ? "お疲れさま…今日も静かに見守ってるよ。"
+              : "今日もお疲れさまです♪ ほっとできる時間を過ごしてくださいね。"
+        );
+      }
+    }
+
+    const idx = Math.floor(Date.now() / (3 * 60 * 1000)) % candidates.length;
+    this.ambientCommentTextEl.textContent = candidates[idx];
   }
 
   private applyBustFrame(): void {
@@ -919,6 +1059,7 @@ class LuminaApp {
     });
     this.applyStageTransform();
     this.applyBustFrame();
+    this.updateAmbientComment();
 
     const meta = CHARACTER_META[this.settings.character];
     this.navCharLabelEl.textContent = meta.name;
@@ -1081,6 +1222,10 @@ class LuminaApp {
           <input type="checkbox" ${s.wakeReactionEnabled ? "checked" : ""} data-toggle="wakeReactionEnabled" />
         </label>
         <label class="toggle-row">
+          <span>通知エリアのキャラひとこと表示</span>
+          <input type="checkbox" ${s.ambientCommentEnabled ? "checked" : ""} data-toggle="ambientCommentEnabled" />
+        </label>
+        <label class="toggle-row">
           <span>ポインター・指への視線追従</span>
           <input type="checkbox" ${s.trackPointer ? "checked" : ""} data-toggle="trackPointer" />
         </label>
@@ -1163,8 +1308,10 @@ class LuminaApp {
     }
     this.bubbleEl.textContent = text;
     this.bubbleEl.classList.add("visible");
+    this.shell.classList.add("bubble-active");
     this.bubbleTimer = window.setTimeout(() => {
       this.bubbleEl.classList.remove("visible");
+      this.shell.classList.remove("bubble-active");
       this.bubbleTimer = null;
     }, durationMs);
   }
@@ -1526,6 +1673,9 @@ class LuminaApp {
       if (!key) return;
       if (key === "wakeReactionEnabled") {
         this.settings.wakeReactionEnabled = input.checked;
+      } else if (key === "ambientCommentEnabled") {
+        this.settings.ambientCommentEnabled = input.checked;
+        this.updateAmbientComment();
       } else if (key === "rainChromaticEnabled") {
         this.settings.rainChromaticEnabled = input.checked;
         this.ambient.setRainChromaticEnabled(input.checked);
@@ -1571,6 +1721,7 @@ class LuminaApp {
       this.clockDateEl.textContent = formatDateNow();
       this.clockStatusEl.textContent = `✨ ${getTimeGreeting(now.getHours())}`;
       this.updateMockLockHeader();
+      this.updateAmbientComment();
       if (this.settings.theme === "auto") {
         this.applyTheme();
       }

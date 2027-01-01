@@ -276,7 +276,67 @@ body,
   top: calc(env(safe-area-inset-top, 0px) + 64px);
 }
 .wallpaper-shell.clock-hidden .speech-bubble {
-  top: 33dvh;
+  top: 37dvh;
+}
+
+/* Lock-Screen Notification-Area Character Comment Card */
+.ambient-comment-card {
+  position: absolute;
+  left: 50%;
+  top: 28.5dvh;
+  transform: translateX(-50%);
+  z-index: 5;
+  width: min(88vw, 356px);
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: rgba(15, 23, 42, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #f8fafc;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+[data-surface="light"] .ambient-comment-card {
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(15, 23, 42, 0.1);
+  color: #1e293b;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.1);
+}
+
+.ambient-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  font-weight: 700;
+  opacity: 0.76;
+  letter-spacing: 0.03em;
+}
+
+.ambient-comment-text {
+  font-size: 0.85rem;
+  line-height: 1.44;
+  font-weight: 500;
+}
+
+.ambient-comment-card.hidden,
+.wallpaper-shell.chat-open .ambient-comment-card,
+.wallpaper-shell.settings-open .ambient-comment-card {
+  opacity: 0;
+  transform: translate(-50%, -6px);
+  pointer-events: none;
+}
+
+/* Hide ambient card momentarily while an active tap/chat speech bubble is visible */
+.wallpaper-shell.bubble-active .ambient-comment-card {
+  opacity: 0;
+  transform: translate(-50%, -6px);
 }
 
 /* Live2D Stage */
