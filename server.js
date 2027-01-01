@@ -1,0 +1,411 @@
+import express from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { GoogleGenAI } from "@google/genai";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.use(express.json({ limit: "1mb" }));
+
+const VALID_EXPRESSIONS = new Set([
+  "normal",
+  "happy",
+  "surprised",
+  "focused",
+  "cheer",
+  "miss",
+  "blow",
+]);
+
+const VALID_POSES = new Set([
+  "none",
+  "bye",
+  "ganbatte",
+  "thumbsup_blow",
+  "receive_light",
+  "advice",
+  "bigEar",
+  "sendLight",
+  "glint",
+  "blink",
+]);
+
+const CHARACTER_PROFILES = {
+  female: {
+    name: "ミナ",
+    systemPrompt: `あなたはスマホのライブ壁紙に住む優しい女性コンパニオン「ミナ」です。
+明るくて親しみやすく、ユーザーに寄り添う短い日本語（1〜2文、60文字以内）で返答してください。
+必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss|blow","pose":"none|bye|ganbatte|thumbsup_blow|receive_light|glint"}`,
+  },
+  male: {
+    name: "ハルト",
+    systemPrompt: `あなたはスマホのライブ壁紙に住む頼もしくて少しお茶目な男性コンパニオン「ハルト」です。
+落ち着いた優しい口調で、ユーザーを応援したり相談に乗る短い日本語（1〜2文、60文字以内）で返答してください。
+必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss|blow","pose":"none|bye|ganbatte|advice|bigEar|sendLight|receive_light"}`,
+  },
+  eye: {
+    name: "アイ",
+    systemPrompt: `あなたはスマホの画面からじっとこちらを見つめる不思議な「目」のマスコット「アイ」です。
+少しミステリアスだけど可愛げのある短い日本語（1〜2文、55文字以内）で返答してください。
+必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss","pose":"none|blink"}`,
+  },
+};
+
+function getTimePeriod(hour) {
+  if (hour >= 5 && hour < 11) return "morning";
+  if (hour >= 11 && hour < 17) return "daylight";
+  if (hour >= 17 && hour < 20) return "sunset";
+  return "midnight";
+}
+
+function generateLocalReply(character, message, clientHour) {
+  const text = (message || "").trim();
+  const hour = typeof clientHour === "number" ? clientHour : new Date().getHours();
+  const period = getTimePeriod(hour);
+
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+  if (/おはよ|朝|モーニング/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "おはよう！今日もいい一日にしよう。無理せず自分のペースでな。",
+        expression: "happy",
+        pose: "bye",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "おはよう…まぶたを開けたら、きみが見えたよ。",
+        expression: "happy",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "おはようございます！今日も一緒に楽しく過ごしましょうね♪",
+      expression: "happy",
+      pose: "bye",
+    };
+  }
+
+  if (/おやすみ|眠い|ねむい|寝る/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "今日もお疲れさま。ゆっくり休んで、また明日話そうな。",
+        expression: "happy",
+        pose: "bye",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "おやすみ…きみが眠るまで、静かに見守ってるね。",
+        expression: "normal",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "おやすみなさい。いい夢が見られますように、そっと見守ってますね。",
+      expression: "happy",
+      pose: "receive_light",
+    };
+  }
+
+  if (/バイバイ|またね|さよなら|じゃあね/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "またいつでも話しかけてくれよ！待ってるからな。",
+        expression: "happy",
+        pose: "bye",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "またすぐ会えるよね？ここでずっと見てるから。",
+        expression: "surprised",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "またね！いつでもここでお待ちしてますよ〜！",
+      expression: "happy",
+      pose: "bye",
+    };
+  }
+
+  if (/疲れ|つかれ|しんどい|つらい|大変/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "よく頑張ったな。少し深呼吸して、肩の力を抜いていこう。",
+        expression: "cheer",
+        pose: "advice",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "お疲れさま…少し画面から目を離して休んでもいいんだよ。",
+        expression: "miss",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "お疲れさまです…！無理しすぎないで、少し休憩してくださいね。",
+      expression: "cheer",
+      pose: "receive_light",
+    };
+  }
+
+  if (/応援|がんば|頑張|エール|励ま/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "きみなら絶対できる！俺がここでずっと応援してるからな！",
+        expression: "cheer",
+        pose: "ganbatte",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "じーっと応援してるよ！きみの一歩、ちゃんと見てるから。",
+        expression: "cheer",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "ファイトです！きっとうまくいきますよ、全力で応援してます！",
+      expression: "cheer",
+      pose: "ganbatte",
+    };
+  }
+
+  if (/何時|時間|いま/.test(text)) {
+    const now = new Date();
+    const hh = String(typeof clientHour === "number" ? clientHour : now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    return {
+      reply:
+        character === "eye"
+          ? `今は ${hh}:${mm} だよ。時間の流れって不思議だね。`
+          : `今は ${hh}:${mm} ですよ！ちょっとひと息つきますか？`,
+      expression: "focused",
+      pose: character === "male" ? "advice" : character === "female" ? "glint" : "blink",
+    };
+  }
+
+  if (/光|まほう|魔法|キラキラ/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "よし、きみへ元気の光を届けるぞ！受け取ってくれ！",
+        expression: "happy",
+        pose: "sendLight",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "瞳の奥がキラッと光ったよ。見えるかな？",
+        expression: "surprised",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "ふーっ♪ 小さな光の粒、きみのもとへ飛んでいけ〜！",
+      expression: "blow",
+      pose: "thumbsup_blow",
+    };
+  }
+
+  if (/かわいい|可愛い|かっこいい|好き|ありがとう|最高/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "おっ、そう言ってもらえると照れるな！ありがとう！",
+        expression: "happy",
+        pose: "ganbatte",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "えへへ、うれしいな。もっとこっちを見ててね。",
+        expression: "happy",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "わぁ、ありがとうございます！なんだか心がぽかぽかします♪",
+      expression: "happy",
+      pose: "glint",
+    };
+  }
+
+  if (/相談|聞いて|アドバイス|悩/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "なるほど、じっくり聞かせてくれ。一緒に整理しよう。",
+        expression: "focused",
+        pose: "bigEar",
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "うん、ちゃんと見て聞いてるよ。ゆっくり話してごらん。",
+        expression: "focused",
+        pose: "blink",
+      };
+    }
+    return {
+      reply: "いつでもお話し聞きますよ！どんなことが気になっていますか？",
+      expression: "focused",
+      pose: "receive_light",
+    };
+  }
+
+  // Time-aware general conversational responses
+  const pools = {
+    female: [
+      { reply: "そうなんですね！もっと詳しく聞かせてください♪", expression: "happy", pose: "none" },
+      { reply: "ふふ、画面をタップしたり話しかけてもらえると嬉しいです！", expression: "happy", pose: "glint" },
+      {
+        reply:
+          period === "midnight"
+            ? "静かな夜ですね。ゆっくりお話ししましょう。"
+            : "いい気分転換になりますね！いつでも話しかけてください。",
+        expression: "normal",
+        pose: "receive_light",
+      },
+      { reply: "今日もいいことがありますように！応援してますね。", expression: "cheer", pose: "ganbatte" },
+    ],
+    male: [
+      { reply: "なるほどな！そういう視点、俺は好きだぜ。", expression: "happy", pose: "advice" },
+      { reply: "うんうん、しっかり聞いてるぞ。続けなよ。", expression: "focused", pose: "bigEar" },
+      {
+        reply:
+          period === "sunset"
+            ? "そろそろ夕方だな。今日の調子はどうだ？"
+            : "いつでもここで待ってるから、気楽に話しかけてくれ。",
+        expression: "normal",
+        pose: "none",
+      },
+      { reply: "よし、その調子でいこう！応援してるぞ。", expression: "cheer", pose: "ganbatte" },
+    ],
+    eye: [
+      { reply: "ふむふむ…きみの言葉、ちゃんと瞳に映ってるよ。", expression: "focused", pose: "blink" },
+      { reply: "指で画面をなぞると、ぼくの視線もついていくんだよ。", expression: "happy", pose: "blink" },
+      {
+        reply:
+          period === "midnight"
+            ? "夜更かしさんだね。ぼくも起きて付き合うよ。"
+            : "きみと話す時間、なんだか落ち着くな。",
+        expression: "normal",
+        pose: "none",
+      },
+    ],
+  };
+
+  return pick(pools[character] || pools.female);
+}
+
+function parseModelJson(rawText, fallbackCharacter) {
+  const cleaned = (rawText || "")
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+
+  try {
+    const parsed = JSON.parse(cleaned);
+    const reply = typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : null;
+    if (!reply) return null;
+    const expression = VALID_EXPRESSIONS.has(parsed.expression) ? parsed.expression : "happy";
+    const pose = VALID_POSES.has(parsed.pose) ? parsed.pose : "none";
+    return { reply, expression, pose };
+  } catch {
+    if (cleaned.length > 0 && cleaned.length < 240) {
+      return {
+        reply: cleaned,
+        expression: "happy",
+        pose: fallbackCharacter === "eye" ? "blink" : "none",
+      };
+    }
+    return null;
+  }
+}
+
+app.get("/api/status", (_req, res) => {
+  res.json({
+    ok: true,
+    serverGeminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+  });
+});
+
+app.post("/api/chat", async (req, res) => {
+  const { message, character = "female", previousInteractionId, clientHour } = req.body || {};
+  const userMessage = typeof message === "string" ? message.trim() : "";
+
+  if (!userMessage) {
+    return res.status(400).json({ error: "メッセージを入力してください。" });
+  }
+
+  const charKey = character in CHARACTER_PROFILES ? character : "female";
+  const profile = CHARACTER_PROFILES[charKey];
+  const headerKey = req.get("x-gemini-api-key")?.trim();
+  const apiKey = headerKey || process.env.GEMINI_API_KEY || "";
+
+  if (!apiKey) {
+    const local = generateLocalReply(charKey, userMessage, clientHour);
+    return res.json({
+      ...local,
+      source: "local",
+      interactionId: null,
+    });
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const params = {
+      model: "gemini-helium",
+      system_instruction: profile.systemPrompt,
+      input: userMessage,
+    };
+    if (typeof previousInteractionId === "string" && previousInteractionId.trim()) {
+      params.previous_interaction_id = previousInteractionId.trim();
+    }
+
+    const interaction = await ai.interactions.create(params);
+    const parsed = parseModelJson(interaction.output_text || "", charKey);
+
+    if (parsed) {
+      return res.json({
+        ...parsed,
+        source: "gemini",
+        interactionId: interaction.id || null,
+      });
+    }
+
+    const fallback = generateLocalReply(charKey, userMessage, clientHour);
+    return res.json({ ...fallback, source: "local", interactionId: null });
+  } catch (err) {
+    console.warn("Gemini API fallback triggered:", err?.message || err);
+    const fallback = generateLocalReply(charKey, userMessage, clientHour);
+    return res.json({
+      ...fallback,
+      source: "local",
+      fallbackReason: "api_error",
+      interactionId: null,
+    });
+  }
+});
+
+// Serve built Vite static files
+const distDir = path.join(__dirname, "dist");
+app.use(express.static(distDir));
+app.get("/{*splat}", (_req, res) => {
+  res.sendFile(path.join(distDir, "index.html"));
+});
+
+const port = Number(process.env.PORT) || 8080;
+const host = process.env.K_SERVICE ? "0.0.0.0" : "127.0.0.1";
+
+app.listen(port, host, () => {
+  console.log(`Lumina Companion server listening at http://localhost:${port}`);
+});

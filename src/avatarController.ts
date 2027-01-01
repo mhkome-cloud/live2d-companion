@@ -1,0 +1,332 @@
+import { Live2DAvatar as FemaleAvatar } from "./engine/live2dAvatar";
+import { Live2DAvatar as MaleAvatar } from "./engine/live2dAvatar2";
+import { Live2DEyeAvatar, type EyeAvatarExpression } from "./engine/live2dEyeAvatar";
+import type {
+  ActionButtonDef,
+  CharacterId,
+  CompanionExpression,
+  CompanionPose,
+  CropMode,
+} from "./types";
+
+export const CHARACTER_META: Record<
+  CharacterId,
+  {
+    name: string;
+    subtitle: string;
+    badge: string;
+    greeting: string;
+    tapLines: string[];
+    doubleTapLine: string;
+    actions: ActionButtonDef[];
+  }
+> = {
+  female: {
+    name: "ミナ",
+    subtitle: "やさしい案内役",
+    badge: "女性キャラ",
+    greeting: "おかえりなさい！今日もいい一日にしましょうね♪",
+    tapLines: [
+      "ふふ、くすぐったいですよ♪",
+      "なにかお話ししましょうか？",
+      "今日もいい感じですね！",
+      "視線、ちゃんと追いかけてますよ〜",
+      "ちょっとひと息つきましょうか？",
+    ],
+    doubleTapLine: "ふーっ♪ 元気の光を届けますね！",
+    actions: [
+      { id: "bye", label: "バイバイ", icon: "👋", bubbleText: "バイバイ！またいつでも呼んでくださいね♪" },
+      { id: "ganbatte", label: "応援", icon: "✨", bubbleText: "ファイトです！ずっと応援してますよ！" },
+      { id: "thumbsup_blow", label: "光を飛ばす", icon: "💫", bubbleText: "ふーっ♪ 幸せの光、飛んでいけ〜！" },
+      { id: "receive_light", label: "光を受取る", icon: "🌟", bubbleText: "あたたかい光、しっかり受け取りました！" },
+      { id: "glint", label: "眼鏡キラリ", icon: "👓", bubbleText: "キラリ☆ お任せください！" },
+    ],
+  },
+  male: {
+    name: "ハルト",
+    subtitle: "頼れる相棒",
+    badge: "男性キャラ",
+    greeting: "よっ！今日もマイペースにいこうな。",
+    tapLines: [
+      "おっ、どうした？何か用か？",
+      "いつでも話しかけてくれていいぞ！",
+      "調子はどうだ？無理してないか？",
+      "いいリズムだな、その調子！",
+      "ちょっと休憩するのも大事だぜ。",
+    ],
+    doubleTapLine: "よし、とっておきのアドバイスだ！",
+    actions: [
+      { id: "bye", label: "バイバイ", icon: "👋", bubbleText: "じゃあな！またいつでも呼んでくれ！" },
+      { id: "ganbatte", label: "応援", icon: "🔥", bubbleText: "きみならできる！応援してるぞ！" },
+      { id: "advice", label: "アドバイス", icon: "💡", bubbleText: "ちょっと視点を変えてみるのもアリだぜ。" },
+      { id: "bigEar", label: "聞き耳", icon: "👂", bubbleText: "ん？なんでもじっくり聞くぞ！" },
+      { id: "sendLight", label: "光を飛ばす", icon: "⚡", bubbleText: "ほら、元気の光を届けるぞ！" },
+      { id: "receive_light", label: "光を受取る", icon: "🌟", bubbleText: "ナイス！しっかり受け取ったぜ。" },
+    ],
+  },
+  eye: {
+    name: "アイ",
+    subtitle: "見つめる瞳マスコット",
+    badge: "目アバター",
+    greeting: "じーっ…今日もきみのこと、ちゃんと見てるよ。",
+    tapLines: [
+      "ぱちっ！びっくりしたぁ。",
+      "じーっ…どこを見てるのかな？",
+      "指を動かすと、瞳もついていくよ。",
+      "きみのこと、ずっと見守ってるね。",
+      "ウィンク、上手にできたかな？",
+    ],
+    doubleTapLine: "ぱちぱちっ✨ 目が合っちゃったね！",
+    actions: [
+      { id: "blink", label: "瞬き", icon: "👁️", bubbleText: "ぱちぱちっ…すっきり！" },
+      { id: "ganbatte", label: "応援", icon: "✨", bubbleText: "じーっと応援してるよ！" },
+      { id: "advice", label: "集中", icon: "🎯", bubbleText: "ぐっと集中モード…" },
+      { id: "bye", label: "にっこり", icon: "😊", bubbleText: "ふふっ、うれしいな。" },
+    ],
+  },
+};
+
+export interface AvatarControllerConfig {
+  character: CharacterId;
+  cropMode: CropMode;
+  flipX: boolean;
+  trackPointer: boolean;
+  eyeAutoGaze: boolean;
+  eyeStrokeColor: string;
+}
+
+export class UnifiedAvatarController {
+  private container: HTMLElement;
+  private currentCharacter: CharacterId | null = null;
+  private female: FemaleAvatar | null = null;
+  private male: MaleAvatar | null = null;
+  private eye: Live2DEyeAvatar | null = null;
+  private tapCount = 0;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+  }
+
+  public mount(config: AvatarControllerConfig): void {
+    this.destroy();
+    this.currentCharacter = config.character;
+    this.container.innerHTML = "";
+
+    if (config.character === "female") {
+      this.female = new FemaleAvatar({
+        container: this.container,
+        assetBasePath: "/avatar",
+        cropMode: config.cropMode,
+        trackMouse: config.trackPointer,
+        flipX: config.flipX,
+      });
+      this.female.setScreenState("title");
+    } else if (config.character === "male") {
+      this.male = new MaleAvatar({
+        container: this.container,
+        assetBasePath: "/avatar-2",
+        cropMode: config.cropMode,
+        trackMouse: config.trackPointer,
+        flipX: config.flipX,
+      });
+      this.male.setScreenState("title");
+    } else {
+      this.eye = new Live2DEyeAvatar({
+        container: this.container,
+        trackMouse: config.trackPointer,
+        autoGaze: config.eyeAutoGaze,
+        flipX: config.flipX,
+        strokeColor: config.eyeStrokeColor,
+      });
+      this.eye.setScreenState("title");
+    }
+  }
+
+  public setCropMode(mode: CropMode): void {
+    this.female?.setCropMode(mode);
+    this.male?.setCropMode(mode);
+  }
+
+  public setFlipX(flipped: boolean): void {
+    this.female?.setFlipX(flipped);
+    this.male?.setFlipX(flipped);
+    this.eye?.setFlipX(flipped);
+  }
+
+  public setTrackPointer(enabled: boolean): void {
+    this.female?.setTrackMouse(enabled);
+    this.male?.setTrackMouse(enabled);
+    this.eye?.setTrackMouse(enabled);
+  }
+
+  public setEyeAutoGaze(enabled: boolean): void {
+    this.eye?.setAutoGaze(enabled);
+  }
+
+  public setEyeStrokeColor(color: string): void {
+    this.eye?.setStrokeColor(color);
+  }
+
+  public lookAtClientPoint(clientX: number, clientY: number): void {
+    this.female?.lookAtClientPoint(clientX, clientY);
+    this.male?.lookAtClientPoint(clientX, clientY);
+    this.eye?.lookAtClientPoint(clientX, clientY);
+  }
+
+  public setExpression(expr: CompanionExpression, durationMs = 2600): void {
+    if (this.female) {
+      this.female.setExpression(expr, durationMs);
+    } else if (this.male) {
+      this.male.setExpression(expr, durationMs);
+    } else if (this.eye) {
+      const eyeExpr: EyeAvatarExpression = expr === "blow" ? "surprised" : expr;
+      this.eye.setExpression(eyeExpr, durationMs);
+    }
+  }
+
+  public playPose(pose: CompanionPose): void {
+    if (pose === "none") return;
+
+    if (this.female) {
+      switch (pose) {
+        case "bye":
+          this.female.playBye();
+          break;
+        case "ganbatte":
+          this.female.playGanbatte();
+          break;
+        case "thumbsup_blow":
+        case "sendLight":
+          this.female.playThumbsUpBlow();
+          break;
+        case "receive_light":
+          this.female.playReceiveLight();
+          break;
+        case "glint":
+          this.female.setExpression("happy", 2200);
+          this.female.triggerGlassesGlint();
+          break;
+        default:
+          this.female.onWordComplete();
+          break;
+      }
+      return;
+    }
+
+    if (this.male) {
+      switch (pose) {
+        case "bye":
+          this.male.playBye();
+          break;
+        case "ganbatte":
+          this.male.playGanbatte();
+          break;
+        case "advice":
+          this.male.playAdvice();
+          break;
+        case "bigEar":
+          this.male.playBigEar();
+          break;
+        case "sendLight":
+        case "thumbsup_blow":
+          this.male.playSendLight();
+          break;
+        case "receive_light":
+          this.male.playReceiveLight();
+          break;
+        default:
+          this.male.onWordComplete();
+          break;
+      }
+      return;
+    }
+
+    if (this.eye) {
+      switch (pose) {
+        case "blink":
+          this.eye.triggerBlink(true);
+          break;
+        case "ganbatte":
+          this.eye.setExpression("cheer", 2400);
+          this.eye.onWordComplete();
+          break;
+        case "advice":
+          this.eye.setExpression("focused", 2400);
+          break;
+        case "bye":
+          this.eye.setExpression("happy", 2400);
+          this.eye.triggerBlink(true);
+          break;
+        default:
+          this.eye.triggerBlink(false);
+          break;
+      }
+    }
+  }
+
+  public triggerTapReaction(isDoubleTap: boolean): string {
+    const id = this.currentCharacter ?? "female";
+    const meta = CHARACTER_META[id];
+
+    if (isDoubleTap) {
+      if (id === "female") {
+        this.playPose("thumbsup_blow");
+      } else if (id === "male") {
+        this.playPose("advice");
+      } else {
+        this.eye?.setExpression("happy", 2200);
+        this.eye?.triggerBlink(true);
+      }
+      return meta.doubleTapLine;
+    }
+
+    this.tapCount += 1;
+    const line = meta.tapLines[this.tapCount % meta.tapLines.length];
+
+    if (this.female) {
+      const mod = this.tapCount % 4;
+      if (mod === 0) {
+        this.female.onWordComplete();
+      } else if (mod === 1) {
+        this.female.setExpression("happy", 2000);
+        this.female.triggerGlassesGlint();
+      } else if (mod === 2) {
+        this.female.onKeyHit(this.tapCount);
+      } else {
+        this.female.setExpression("surprised", 1500);
+      }
+    } else if (this.male) {
+      const mod = this.tapCount % 4;
+      if (mod === 0) {
+        this.male.onWordComplete();
+      } else if (mod === 1) {
+        this.male.setExpression("happy", 2000);
+      } else if (mod === 2) {
+        this.male.onKeyHit(this.tapCount);
+      } else {
+        this.male.setExpression("surprised", 1500);
+      }
+    } else if (this.eye) {
+      const mod = this.tapCount % 3;
+      if (mod === 0) {
+        this.eye.setExpression("happy", 2000);
+        this.eye.triggerBlink(true);
+      } else if (mod === 1) {
+        this.eye.setExpression("surprised", 1600);
+      } else {
+        this.eye.onWordComplete();
+      }
+    }
+
+    return line;
+  }
+
+  public destroy(): void {
+    this.female?.destroy();
+    this.male?.destroy();
+    this.eye?.destroy();
+    this.female = null;
+    this.male = null;
+    this.eye = null;
+  }
+}
