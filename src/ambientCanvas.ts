@@ -205,55 +205,169 @@ function buildCrystalSprite(variant: number): HTMLCanvasElement {
 }
 
 /**
- * Pre-renders delicate frost-fern ice crystals for one screen corner (mirrored to all 4 corners).
+ * Pre-renders ultra-fine hairline dendritic window frost (like real frozen windowpane ice lace).
  */
 function buildFrostCornerSprite(): HTMLCanvasElement {
-  const size = 180;
+  const size = 260;
   const c = document.createElement("canvas");
   c.width = size;
   c.height = size;
   const ctx = c.getContext("2d")!;
 
-  // Soft icy glow at the very corner
-  const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, size * 0.92);
-  glow.addColorStop(0, "rgba(224, 242, 254, 0.42)");
-  glow.addColorStop(0.42, "rgba(186, 230, 253, 0.16)");
+  // Very subtle frosty condensation haze right at the corner glass
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, size * 0.88);
+  glow.addColorStop(0, "rgba(232, 246, 255, 0.34)");
+  glow.addColorStop(0.35, "rgba(206, 234, 254, 0.12)");
+  glow.addColorStop(0.7, "rgba(186, 230, 253, 0.03)");
   glow.addColorStop(1, "rgba(186, 230, 253, 0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, size, size);
 
-  // Delicate frost tendrils radiating from corner (0, 0)
-  const drawTendril = (angle: number, len: number, width: number, depth: number) => {
-    ctx.save();
-    ctx.rotate(angle);
-    ctx.strokeStyle = `rgba(240, 249, 255, ${(0.28 + depth * 0.14).toFixed(2)})`;
+  // Deterministic pseudo-random for consistent crisp organic fern-frost lace
+  let seed = 4219;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Hairline curved frost crystal veins branching recursively
+  const drawFrostVein = (
+    x: number,
+    y: number,
+    angle: number,
+    len: number,
+    width: number,
+    depth: number,
+    alpha: number
+  ) => {
+    if (len < 3 || depth < 0) return;
+    const curve = (rand() - 0.5) * 0.28;
+    const ex = x + Math.cos(angle) * len;
+    const ey = y + Math.sin(angle) * len;
+    const mx = (x + ex) * 0.5 + Math.cos(angle + Math.PI / 2) * len * curve * 0.35;
+    const my = (y + ey) * 0.5 + Math.sin(angle + Math.PI / 2) * len * curve * 0.35;
+
+    ctx.strokeStyle = `rgba(244, 250, 255, ${alpha.toFixed(3)})`;
     ctx.lineWidth = width;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(len, 0);
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(mx, my, ex, ey);
     ctx.stroke();
 
-    if (depth > 0) {
-      const steps = 4;
-      for (let i = 1; i <= steps; i++) {
-        const dist = (len * i) / (steps + 0.4);
-        const subLen = len * (0.42 - i * 0.06);
-        ctx.save();
-        ctx.translate(dist, 0);
-        drawTendril(0.58, subLen, width * 0.65, depth - 1);
-        drawTendril(-0.58, subLen, width * 0.65, depth - 1);
-        ctx.restore();
-      }
+    if (depth === 0) return;
+
+    const branches = depth === 2 ? 7 : 5;
+    for (let i = 1; i <= branches; i++) {
+      const t = i / (branches + 0.5);
+      // Point along quadratic curve
+      const bx = (1 - t) * (1 - t) * x + 2 * (1 - t) * t * mx + t * t * ex;
+      const by = (1 - t) * (1 - t) * y + 2 * (1 - t) * t * my + t * t * ey;
+      const subLen = len * (0.44 - t * 0.22) * (0.78 + rand() * 0.38);
+      const spread = 0.52 + rand() * 0.24;
+
+      drawFrostVein(bx, by, angle + spread, subLen, Math.max(0.24, width * 0.62), depth - 1, alpha * 0.84);
+      drawFrostVein(bx, by, angle - spread, subLen, Math.max(0.24, width * 0.62), depth - 1, alpha * 0.84);
     }
-    ctx.restore();
   };
 
-  drawTendril(0.18, 132, 1.3, 2);
-  drawTendril(0.55, 118, 1.2, 2);
-  drawTendril(0.95, 124, 1.2, 2);
-  drawTendril(1.34, 136, 1.3, 2);
+  // Delicate frost tendrils radiating from the corner and creeping along top & left window edges
+  const origins = [
+    { x: 0, y: 0, a: 0.14, l: 195 },
+    { x: 0, y: 0, a: 0.42, l: 165 },
+    { x: 0, y: 0, a: 0.78, l: 155 },
+    { x: 0, y: 0, a: 1.12, l: 170 },
+    { x: 0, y: 0, a: 1.42, l: 198 },
+    { x: 58, y: 0, a: 0.65, l: 96 },
+    { x: 118, y: 0, a: 0.95, l: 64 },
+    { x: 0, y: 58, a: 0.9, l: 94 },
+    { x: 0, y: 120, a: 0.58, l: 62 },
+  ];
+  for (const o of origins) {
+    drawFrostVein(o.x, o.y, o.a, o.l, 0.72, 2, 0.46);
+  }
 
+  // Micro frost-crystal sparkle dust near the frozen glass rim
+  for (let i = 0; i < 110; i++) {
+    const dist = Math.pow(rand(), 1.6) * size * 0.85;
+    const ang = rand() * Math.PI * 0.5;
+    const px = Math.cos(ang) * dist;
+    const py = Math.sin(ang) * dist;
+    ctx.fillStyle = `rgba(255, 255, 255, ${(0.12 + rand() * 0.28).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(px, py, 0.45 + rand() * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return c;
+}
+
+/**
+ * Generates a seamless, tileable 2D fractional Brownian motion (fBm) volumetric mist texture.
+ * Eliminates circular/elliptical overlap artifacts completely for realistic continuous fog.
+ */
+function buildSeamlessFogTexture(): HTMLCanvasElement {
+  const size = 256;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d")!;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+
+  // Deterministic hash grid for seamless periodic value noise
+  const hash2 = (ix: number, iy: number, period: number, seed: number): number => {
+    const wx = ((ix % period) + period) % period;
+    const wy = ((iy % period) + period) % period;
+    let n = wx * 374761393 + wy * 668265263 + seed * 1442695041;
+    n = (n ^ (n >>> 13)) * 1274126177;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  };
+
+  const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
+  const periodicNoise = (x: number, y: number, period: number, seed: number): number => {
+    const gx = x * period;
+    const gy = y * period;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const fx = smoothstep(gx - ix);
+    const fy = smoothstep(gy - iy);
+
+    const v00 = hash2(ix, iy, period, seed);
+    const v10 = hash2(ix + 1, iy, period, seed);
+    const v01 = hash2(ix, iy + 1, period, seed);
+    const v11 = hash2(ix + 1, iy + 1, period, seed);
+
+    const nx0 = v00 + (v10 - v00) * fx;
+    const nx1 = v01 + (v11 - v01) * fx;
+    return nx0 + (nx1 - nx0) * fy;
+  };
+
+  for (let py = 0; py < size; py++) {
+    const ny = py / size;
+    for (let px = 0; px < size; px++) {
+      const nx = px / size;
+      // 4 octaves of seamless fBm noise
+      const n1 = periodicNoise(nx, ny, 3, 11);
+      const n2 = periodicNoise(nx, ny, 6, 23);
+      const n3 = periodicNoise(nx, ny, 12, 37);
+      const n4 = periodicNoise(nx, ny, 24, 53);
+      let val = n1 * 0.52 + n2 * 0.27 + n3 * 0.14 + n4 * 0.07;
+
+      // Soft S-curve contrast for wispy volumetric density
+      val = Math.max(0, Math.min(1, (val - 0.22) * 1.45));
+      val = val * val * (3 - 2 * val);
+
+      const idx = (py * size + px) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = Math.round(val * 255);
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
   return c;
 }
 
@@ -272,6 +386,7 @@ export class AmbientCanvas {
   private customBgImg: HTMLImageElement | null = null;
   private crystalSprites: HTMLCanvasElement[];
   private frostCornerSprite: HTMLCanvasElement;
+  private fogTexture: HTMLCanvasElement;
 
   private theme: ResolvedThemeId = "midnight";
   private weather: ResolvedWeatherEffect = "off";
@@ -329,6 +444,7 @@ export class AmbientCanvas {
 
     this.crystalSprites = [buildCrystalSprite(0), buildCrystalSprite(1), buildCrystalSprite(2)];
     this.frostCornerSprite = buildFrostCornerSprite();
+    this.fogTexture = buildSeamlessFogTexture();
 
     this.resize();
     window.addEventListener("resize", this.handleResize);
@@ -1328,34 +1444,82 @@ export class AmbientCanvas {
     }
   }
 
+  /**
+   * Renders continuous, artifact-free volumetric fog using a seamless tileable fBm noise texture.
+   */
   private drawVolumetricFog(
     bg: CanvasRenderingContext2D,
     fg: CanvasRenderingContext2D,
-    dt: number,
+    _dt: number,
     t: number
   ): void {
-    const baseRgb = this.isDay ? "238, 244, 250" : "148, 168, 194";
-    for (const bank of this.fogBanks) {
-      bank.x += bank.vx * dt;
-      if (bank.vx > 0 && bank.x - 320 > this.width) bank.x = -320;
-      if (bank.vx < 0 && bank.x + 320 < 0) bank.x = this.width + 320;
+    const isDrizzle = this.weather === "drizzle";
+    const baseAlpha = isDrizzle ? 0.14 : this.isDay ? 0.34 : 0.24;
 
-      const ctx = bank.foreground ? fg : bg;
-      const bobY = Math.sin(t * 0.35 + bank.phase) * 8;
-
-      for (const p of bank.puffs) {
-        const px = bank.x + p.ox;
-        const py = bank.y + p.oy + bobY;
-        const g = ctx.createRadialGradient(px, py, p.ry * 0.12, px, py, p.rx);
-        const a = bank.alpha * p.a;
-        g.addColorStop(0, `rgba(${baseRgb}, ${a.toFixed(3)})`);
-        g.addColorStop(0.58, `rgba(${baseRgb}, ${(a * 0.42).toFixed(3)})`);
-        g.addColorStop(1, `rgba(${baseRgb}, 0)`);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.ellipse(px, py, p.rx, p.ry, 0, 0, Math.PI * 2);
-        ctx.fill();
+    const drawScrollingSheet = (
+      ctx: CanvasRenderingContext2D,
+      tileW: number,
+      tileH: number,
+      speedX: number,
+      offsetY: number,
+      alpha: number
+    ) => {
+      const shiftX = ((t * speedX) % tileW + tileW) % tileW;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let x = -tileW + shiftX; x < this.width + tileW; x += tileW) {
+        for (let y = offsetY; y < this.height + tileH; y += tileH) {
+          ctx.drawImage(this.fogTexture, x, y, tileW, tileH);
+        }
       }
+      ctx.restore();
+    };
+
+    // Layer 1: Broad slow-moving distant mist sheet behind character
+    drawScrollingSheet(
+      bg,
+      Math.max(460, this.width * 1.25),
+      Math.max(380, this.height * 0.56),
+      12,
+      -40,
+      baseAlpha
+    );
+
+    // Layer 2: Finer counter-drifting mid-distance mist sheet behind character
+    drawScrollingSheet(
+      bg,
+      Math.max(360, this.width * 0.92),
+      Math.max(300, this.height * 0.44),
+      -8.5,
+      this.height * 0.12,
+      baseAlpha * 0.72
+    );
+
+    // Layer 3: Whisper-soft foreground atmospheric depth veil (concentrated softly near lower half)
+    if (!isDrizzle) {
+      fg.save();
+      const fgStartY = this.height * 0.46;
+      fg.beginPath();
+      fg.rect(0, fgStartY, this.width, this.height - fgStartY);
+      fg.clip();
+      drawScrollingSheet(
+        fg,
+        Math.max(420, this.width * 1.1),
+        Math.max(320, this.height * 0.48),
+        16,
+        fgStartY - 30,
+        baseAlpha * 0.36
+      );
+      fg.restore();
+
+      // Gentle uniform atmospheric depth wash (keeps seamless softness)
+      const veil = bg.createLinearGradient(0, 0, 0, this.height);
+      const rgb = this.isDay ? "236, 242, 248" : "130, 152, 178";
+      veil.addColorStop(0, `rgba(${rgb}, ${(baseAlpha * 0.45).toFixed(3)})`);
+      veil.addColorStop(0.55, `rgba(${rgb}, ${(baseAlpha * 0.32).toFixed(3)})`);
+      veil.addColorStop(1, `rgba(${rgb}, ${(baseAlpha * 0.65).toFixed(3)})`);
+      bg.fillStyle = veil;
+      bg.fillRect(0, 0, this.width, this.height);
     }
   }
 
@@ -1367,39 +1531,35 @@ export class AmbientCanvas {
     if (this.tempEffect === "off" || this.tempEffect === "mild") return;
 
     if (this.tempEffect === "freezing") {
-      // Crisp icy vignette + delicate frost fern crystals in all 4 screen corners
+      // Crisp icy edge glow + ultra-fine hairline window frost in all 4 corners
       const v = fg.createRadialGradient(
         this.width * 0.5,
         this.height * 0.5,
-        Math.min(this.width, this.height) * 0.34,
+        Math.min(this.width, this.height) * 0.36,
         this.width * 0.5,
         this.height * 0.5,
         Math.hypot(this.width, this.height) * 0.6
       );
       v.addColorStop(0, "rgba(186, 230, 253, 0)");
-      v.addColorStop(1, "rgba(186, 230, 253, 0.24)");
+      v.addColorStop(1, "rgba(186, 230, 253, 0.2)");
       fg.fillStyle = v;
       fg.fillRect(0, 0, this.width, this.height);
 
-      const s = Math.min(180, Math.max(120, this.width * 0.42));
-      const shimmer = 0.78 + 0.14 * Math.sin(t * 1.1);
+      const s = Math.min(230, Math.max(150, this.width * 0.48));
+      const shimmer = 0.82 + 0.1 * Math.sin(t * 0.9);
       fg.save();
       fg.globalAlpha = shimmer;
-      // Top-left
       fg.drawImage(this.frostCornerSprite, 0, 0, s, s);
-      // Top-right
       fg.save();
       fg.translate(this.width, 0);
       fg.scale(-1, 1);
       fg.drawImage(this.frostCornerSprite, 0, 0, s, s);
       fg.restore();
-      // Bottom-left
       fg.save();
       fg.translate(0, this.height);
       fg.scale(1, -1);
       fg.drawImage(this.frostCornerSprite, 0, 0, s, s);
       fg.restore();
-      // Bottom-right
       fg.save();
       fg.translate(this.width, this.height);
       fg.scale(-1, -1);
@@ -1410,7 +1570,6 @@ export class AmbientCanvas {
     }
 
     if (this.tempEffect === "cold") {
-      // Soft cool winter condensation mist breathing gently along screen edges
       const pulse = 0.16 + 0.05 * Math.sin(t * 0.8);
       const v = fg.createRadialGradient(
         this.width * 0.5,
@@ -1429,7 +1588,6 @@ export class AmbientCanvas {
     }
 
     if (this.tempEffect === "warm") {
-      // Gentle warm amber sunlit ambience
       const g = bg.createRadialGradient(
         this.width * 0.72,
         this.height * 0.18,
@@ -1447,37 +1605,118 @@ export class AmbientCanvas {
     }
 
     if (this.tempEffect === "hot") {
-      // Summer heat glow at top + rising shimmering heat-haze waves (陽炎) at bottom
-      const topHeat = bg.createLinearGradient(0, 0, 0, this.height * 0.45);
+      // Intense warm solar luminance wash in the upper sky
+      const topHeat = bg.createLinearGradient(0, 0, 0, this.height * 0.48);
       topHeat.addColorStop(0, "rgba(251, 146, 60, 0.22)");
+      topHeat.addColorStop(0.6, "rgba(253, 186, 116, 0.08)");
       topHeat.addColorStop(1, "rgba(251, 146, 60, 0)");
       bg.fillStyle = topHeat;
-      bg.fillRect(0, 0, this.width, this.height * 0.45);
+      bg.fillRect(0, 0, this.width, this.height * 0.48);
 
-      const botHeat = fg.createLinearGradient(0, this.height * 0.68, 0, this.height);
-      botHeat.addColorStop(0, "rgba(254, 215, 170, 0)");
-      botHeat.addColorStop(1, "rgba(254, 215, 170, 0.16)");
-      fg.fillStyle = botHeat;
-      fg.fillRect(0, this.height * 0.68, this.width, this.height * 0.32);
+      // Real optical refractive heat-haze distortion (陽炎) warping the actual background + sky + lower avatar!
+      if (this.width > 0 && this.height > 0) {
+        const hazeTop = Math.floor(this.height * 0.56);
+        const hazeH = this.height - hazeTop;
+        const stripH = 4;
 
-      // Shimmering wavy heat-haze ribbons rising softly
-      fg.save();
-      for (let i = 0; i < 6; i++) {
-        const progress = ((t * 0.16 + i / 6) % 1);
-        const y = this.height * (0.98 - progress * 0.32);
-        const fade = Math.sin(progress * Math.PI) * 0.14;
-        fg.strokeStyle = `rgba(255, 242, 214, ${fade.toFixed(3)})`;
-        fg.lineWidth = 10 + (i % 3) * 4;
-        fg.lineCap = "round";
-        fg.beginPath();
-        for (let x = -20; x <= this.width + 20; x += 28) {
-          const wy = y + Math.sin(x * 0.025 + t * 3.2 + i * 1.4) * 6;
-          if (x === -20) fg.moveTo(x, wy);
-          else fg.lineTo(x, wy);
+        const tScaleX = this.themeBgCanvas.width / this.width;
+        const tScaleY = this.themeBgCanvas.height / this.height;
+        const bScaleX = this.bgCanvas.width / this.width;
+        const bScaleY = this.bgCanvas.height / this.height;
+
+        const avatarCanvas = this.getAvatarCanvas();
+        const avatarRect =
+          avatarCanvas && avatarCanvas.width > 0 && avatarCanvas.height > 0
+            ? avatarCanvas.getBoundingClientRect()
+            : null;
+
+        fg.save();
+        for (let y = hazeTop; y < this.height; y += stripH) {
+          const depth = (y - hazeTop) / hazeH; // 0 at top of haze -> 1 at bottom
+          const strength = depth * depth; // stronger shimmer closer to hot ground/sill
+          const dx =
+            (Math.sin(y * 0.065 + t * 5.6) * 3.8 + Math.sin(y * 0.14 - t * 3.9) * 1.6) * strength;
+          const dy = Math.cos(y * 0.085 + t * 4.8) * 1.4 * strength;
+          const alpha = Math.min(0.82, depth * 0.85);
+
+          fg.globalAlpha = alpha;
+
+          // 1. Displaced theme background / custom photo strip
+          const tsy = Math.max(0, Math.min(this.themeBgCanvas.height - stripH * tScaleY, (y + dy) * tScaleY));
+          try {
+            fg.drawImage(
+              this.themeBgCanvas,
+              0,
+              tsy,
+              this.themeBgCanvas.width,
+              Math.max(1, stripH * tScaleY),
+              dx,
+              y,
+              this.width,
+              stripH + 1
+            );
+          } catch {
+            // ignore edge clamp
+          }
+
+          // 2. Displaced sky/particles layer strip
+          const bsy = Math.max(0, Math.min(this.bgCanvas.height - stripH * bScaleY, (y + dy) * bScaleY));
+          try {
+            fg.drawImage(
+              this.bgCanvas,
+              0,
+              bsy,
+              this.bgCanvas.width,
+              Math.max(1, stripH * bScaleY),
+              dx,
+              y,
+              this.width,
+              stripH + 1
+            );
+          } catch {
+            // ignore edge clamp
+          }
+
+          // 3. Displaced lower avatar strip if character overlaps this scanline
+          if (
+            avatarCanvas &&
+            avatarRect &&
+            avatarRect.width > 0 &&
+            avatarRect.height > 0 &&
+            y + stripH > avatarRect.top &&
+            y < avatarRect.bottom
+          ) {
+            const aScaleY = avatarCanvas.height / avatarRect.height;
+            const asy = (y + dy - avatarRect.top) * aScaleY;
+            const ash = stripH * aScaleY;
+            if (asy >= 0 && asy + ash <= avatarCanvas.height) {
+              try {
+                fg.drawImage(
+                  avatarCanvas,
+                  0,
+                  asy,
+                  avatarCanvas.width,
+                  Math.max(1, ash),
+                  avatarRect.left + dx,
+                  y,
+                  avatarRect.width,
+                  stripH + 1
+                );
+              } catch {
+                // ignore edge clamp
+              }
+            }
+          }
         }
-        fg.stroke();
+        fg.restore();
+
+        // Subtle warm thermal air sheen near the very bottom
+        const botHeat = fg.createLinearGradient(0, this.height * 0.78, 0, this.height);
+        botHeat.addColorStop(0, "rgba(254, 215, 170, 0)");
+        botHeat.addColorStop(1, "rgba(254, 215, 170, 0.14)");
+        fg.fillStyle = botHeat;
+        fg.fillRect(0, this.height * 0.78, this.width, this.height * 0.22);
       }
-      fg.restore();
     }
   }
 
