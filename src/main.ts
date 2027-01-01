@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   trackPointer: true,
   eyeAutoGaze: false,
   wakeReactionEnabled: true,
+  wakeSmartEnabled: true,
   wakePoses: {
     female: ["bye", "glint", "receive_light"],
     male: ["bye", "ganbatte", "advice"],
@@ -139,7 +140,7 @@ declare global {
     };
     __luminaApplyConfig?: (json: string) => void;
     __luminaTouch?: (type: "down" | "move" | "tap" | "doubletap", nx: number, ny: number) => void;
-    __luminaWake?: () => void;
+    __luminaWake?: (batteryPct?: number, isCharging?: boolean) => void;
     __luminaTilt?: (gx: number, gy: number) => void;
   }
 }
@@ -543,9 +544,36 @@ class LuminaApp {
       }
     };
 
-    window.__luminaWake = () => {
+    window.__luminaWake = (batteryPct?: number, isCharging?: boolean) => {
+      if (typeof batteryPct === "number" && batteryPct >= 0 && batteryPct <= 100) {
+        this.batteryPct = Math.round(batteryPct);
+        this.batteryCharging = Boolean(isCharging);
+      }
       this.triggerWakeReaction(false);
     };
+
+    // Also observe Web Battery API in browser preview when available
+    const nav = navigator as Navigator & {
+      getBattery?: () => Promise<{
+        level: number;
+        charging: boolean;
+        addEventListener?: (ev: string, fn: () => void) => void;
+      }>;
+    };
+    if (typeof nav.getBattery === "function") {
+      nav
+        .getBattery()
+        .then((bat) => {
+          const syncBat = () => {
+            this.batteryPct = Math.round(bat.level * 100);
+            this.batteryCharging = Boolean(bat.charging);
+          };
+          syncBat();
+          bat.addEventListener?.("levelchange", syncBat);
+          bat.addEventListener?.("chargingchange", syncBat);
+        })
+        .catch(() => {});
+    }
 
     window.__luminaTilt = (gx: number, gy: number) => {
       this.nativeTiltTimestamp = performance.now();
@@ -596,6 +624,72 @@ class LuminaApp {
   }
 
   private lastWakePose: CompanionPose | null = null;
+  private batteryPct: number | null = null;
+  private batteryCharging = false;
+
+  private pickWakePose(charId: CharacterId, hour: number): {
+    pose: CompanionPose | null;
+    overrideLine: string | null;
+  } {
+    const userPool = this.settings.wakePoses?.[charId] ?? [];
+    const pickFrom = (list: CompanionPose[]): CompanionPose | null => {
+      if (list.length === 0) return null;
+      const candidates = list.length > 1 ? list.filter((p) => p !== this.lastWakePose) : list;
+      return candidates[Math.floor(Math.random() * candidates.length)] ?? list[0];
+    };
+
+    if (this.settings.wakeSmartEnabled) {
+      // 1. Low battery (<= 20% & not charging): sleepy / battery reminder
+      if (this.batteryPct !== null && this.batteryPct <= 20 && !this.batteryCharging) {
+        const pose: CompanionPose =
+          charId === "male" ? "advice" : "sleepy";
+        const line =
+          charId === "male"
+            ? `バッテリー残り ${this.batteryPct}% だぞ！早めに充電しておけよ🔋`
+            : charId === "eye"
+              ? `バッテリー残り ${this.batteryPct}%…まぶたが重くなってきちゃった…🔋`
+              : `バッテリー残り ${this.batteryPct}% みたい…そろそろ充電してあげてくださいね🔋`;
+        return { pose, overrideLine: line };
+      }
+
+      // 2. Nearly full / charged (>= 95% & charging): energetic celebration
+      if (this.batteryPct !== null && this.batteryPct >= 95 && this.batteryCharging) {
+        const pose: CompanionPose =
+          charId === "male" ? "ganbatte" : charId === "eye" ? "sparkle" : "happy_sway";
+        const line =
+          charId === "male"
+            ? `充電ほぼ満タン（${this.batteryPct}%）だな！今日も全開でいこうぜ⚡`
+            : charId === "eye"
+              ? `充電いっぱい（${this.batteryPct}%）！瞳もキラキラしてるよ⚡`
+              : `充電バッチリ（${this.batteryPct}%）！元気いっぱい出発できますね⚡`;
+        return { pose, overrideLine: line };
+      }
+
+      // 3. Late night (23:00 - 04:59): sleepy / calm night pose (65% chance)
+      if ((hour >= 23 || hour < 5) && Math.random() < 0.65) {
+        const nightPool: CompanionPose[] =
+          charId === "female"
+            ? ["sleepy", "hand_on_chest_smile"]
+            : charId === "male"
+              ? ["bye", "receive_light"]
+              : ["sleepy", "blink"];
+        return { pose: pickFrom(nightPool), overrideLine: null };
+      }
+
+      // 4. Morning (05:00 - 09:59): blend cheerful morning greeting poses with user selection
+      if (hour >= 5 && hour < 10 && Math.random() < 0.5) {
+        const morningPool: CompanionPose[] =
+          charId === "female"
+            ? ["bye", "wink", "bow"]
+            : charId === "male"
+              ? ["bye", "ganbatte"]
+              : ["wink", "sparkle"];
+        return { pose: pickFrom(morningPool), overrideLine: null };
+      }
+    }
+
+    return { pose: pickFrom(userPool), overrideLine: null };
+  }
 
   private triggerWakeReaction(force = false): void {
     if (!force && !this.settings.wakeReactionEnabled) return;
@@ -608,12 +702,8 @@ class LuminaApp {
     const hour = new Date().getHours();
     const activeWeather = this.getActiveWeatherEffect();
 
-    // Randomly play one of the user's selected wake-up animations for this character
-    const pool = this.settings.wakePoses?.[charId] ?? [];
-    if (pool.length > 0) {
-      const candidates =
-        pool.length > 1 ? pool.filter((p) => p !== this.lastWakePose) : pool;
-      const chosen = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+    const { pose: chosen, overrideLine } = this.pickWakePose(charId, hour);
+    if (chosen) {
       this.lastWakePose = chosen;
       this.avatar.playPose(chosen);
     } else {
@@ -625,7 +715,9 @@ class LuminaApp {
 
     const weatherLine = getWeatherGreeting(activeWeather);
     let line: string;
-    if (weatherLine && this.wakeCount % 2 === 1) {
+    if (overrideLine) {
+      line = overrideLine;
+    } else if (weatherLine && this.wakeCount % 2 === 1) {
       line = weatherLine;
     } else if (hour >= 5 && hour < 11) {
       line =
@@ -1788,6 +1880,13 @@ class LuminaApp {
           ${
             s.wakeReactionEnabled
               ? `
+            <label class="toggle-row" style="margin-top:2px;">
+              <span>時間帯・バッテリー残量でモーション自動変化</span>
+              <input type="checkbox" ${s.wakeSmartEnabled ? "checked" : ""} data-toggle="wakeSmartEnabled" />
+            </label>
+            <div class="hint-text" style="margin-top:-2px; margin-bottom:8px;">
+              基本は下の選択アニメから再生し、残量20%以下（うとうと／充電注意）・満充電近く（元気）・深夜（うとうと）・朝（挨拶）で自動変化します。
+            </div>
             <div class="wake-pose-box">
               <div class="wake-pose-header">
                 <span>点灯時に再生するアニメ（複数選択可）</span>
@@ -2548,6 +2647,8 @@ class LuminaApp {
         saveSettings(this.settings);
         this.renderSettingsBody();
         return;
+      } else if (key === "wakeSmartEnabled") {
+        this.settings.wakeSmartEnabled = input.checked;
       } else if (key === "ambientCommentEnabled") {
         this.settings.ambientCommentEnabled = input.checked;
         this.updateAmbientComment();

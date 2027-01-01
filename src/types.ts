@@ -117,6 +117,7 @@ export interface AppSettings {
   trackPointer: boolean;
   eyeAutoGaze: boolean;
   wakeReactionEnabled: boolean;
+  wakeSmartEnabled: boolean;
   wakePoses: Record<CharacterId, CompanionPose[]>;
   ambientCommentEnabled: boolean;
   ambientCommentY: number;

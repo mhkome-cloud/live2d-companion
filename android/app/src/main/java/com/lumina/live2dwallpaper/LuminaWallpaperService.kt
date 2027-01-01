@@ -99,11 +99,33 @@ class LuminaWallpaperService : WallpaperService() {
                     wv.resumeTimers()
                     applySavedSettingsToWebView()
                     if (pageLoaded) {
-                        wv.evaluateJavascript("window.__luminaWake && window.__luminaWake();", null)
+                        val (pct, charging) = readBatteryInfo()
+                        wv.evaluateJavascript(
+                            "window.__luminaWake && window.__luminaWake($pct, $charging);",
+                            null
+                        )
                     }
                 } else {
                     wv.onPause()
                 }
+            }
+        }
+
+        private fun readBatteryInfo(): Pair<Int, Boolean> {
+            return try {
+                val intent = applicationContext.registerReceiver(
+                    null,
+                    android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)
+                )
+                val level = intent?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = intent?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
+                val status = intent?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+                val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+                val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == android.os.BatteryManager.BATTERY_STATUS_FULL
+                Pair(pct, charging)
+            } catch (_: Throwable) {
+                Pair(-1, false)
             }
         }
 
