@@ -705,16 +705,37 @@ export class Live2DAvatar {
     }
   }
 
+  private maxFps = 60;
+  private paused = false;
+
+  public setMaxFps(fps: number): void {
+    this.maxFps = Math.max(15, Math.min(60, fps));
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) {
+      this.lastTime = performance.now();
+    }
+  }
+
   private loop(now: number): void {
     if (this.destroyed) return;
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    this.rafId = requestAnimationFrame((t) => this.loop(t));
+    if (this.paused || document.hidden) {
+      this.lastTime = now;
+      return;
+    }
+    const minIntervalMs = 1000 / this.maxFps - 1.5;
+    const elapsedMs = now - this.lastTime;
+    if (elapsedMs < minIntervalMs) return;
+
+    const dt = Math.min(0.06, Math.max(0.001, elapsedMs / 1000));
     this.lastTime = now;
     this.elapsed += dt;
 
     this.updatePhysics(dt);
     this.render();
-
-    this.rafId = requestAnimationFrame((t) => this.loop(t));
   }
 
   private updatePhysics(dt: number): void {

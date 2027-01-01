@@ -25,6 +25,7 @@ import type {
   CompanionPose,
   CropMode,
   DayNightMode,
+  FpsMode,
   NearbySpot,
   ResolvedTempEffect,
   ResolvedThemeId,
@@ -77,6 +78,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   tempMode: "auto",
   rainChromaticEnabled: true,
   tiltSensorEnabled: false,
+  fpsMode: "auto",
   weatherLat: null,
   weatherLon: null,
   weatherPlaceLabel: "",
@@ -143,9 +145,13 @@ declare global {
       getSettings(): string;
       setTopBarVisible?(visible: boolean): void;
     };
+    LuminaWallpaperBridge?: {
+      setRainSensorActive?(active: boolean): void;
+    };
     __luminaApplyConfig?: (json: string) => void;
     __luminaTouch?: (type: "down" | "move" | "tap" | "doubletap", nx: number, ny: number) => void;
-    __luminaWake?: (batteryPct?: number, isCharging?: boolean) => void;
+    __luminaWake?: (batteryPct?: number, isCharging?: boolean, isPowerSave?: boolean) => void;
+    __luminaVisibility?: (visible: boolean) => void;
     __luminaTilt?: (gx: number, gy: number) => void;
   }
 }
@@ -463,6 +469,8 @@ class LuminaApp {
   private dragStartY = 0;
   private dragOrigOffsetX = 0;
   private dragOrigOffsetY = 0;
+  private isPowerSave = false;
+  private isDisplayVisible = true;
   private aiTesting = false;
   private lastAiStatus: {
     ok: boolean;
@@ -497,6 +505,7 @@ class LuminaApp {
     this.applyWeatherVisuals();
     this.applyClockStyle();
     this.mountCurrentAvatar();
+    this.applyFpsCap();
     this.renderActionStrip();
     this.renderSettingsBody();
     this.renderChatMessages();
@@ -528,6 +537,7 @@ class LuminaApp {
         this.applyTheme();
         this.applyClockStyle();
         this.applyWeatherVisuals();
+        this.applyFpsCap();
         if (
           this.settings.weatherMode === "auto" &&
           (prevWeatherMode !== "auto" ||
@@ -563,11 +573,19 @@ class LuminaApp {
       }
     };
 
-    window.__luminaWake = (batteryPct?: number, isCharging?: boolean) => {
+    window.__luminaVisibility = (visible: boolean) => {
+      this.handleDisplayVisibility(Boolean(visible));
+    };
+
+    window.__luminaWake = (batteryPct?: number, isCharging?: boolean, isPowerSave?: boolean) => {
       if (typeof batteryPct === "number" && batteryPct >= 0 && batteryPct <= 100) {
         this.batteryPct = Math.round(batteryPct);
         this.batteryCharging = Boolean(isCharging);
       }
+      if (typeof isPowerSave === "boolean") {
+        this.isPowerSave = isPowerSave;
+      }
+      this.applyFpsCap();
       this.triggerWakeReaction(false);
     };
 
@@ -586,6 +604,7 @@ class LuminaApp {
           const syncBat = () => {
             this.batteryPct = Math.round(bat.level * 100);
             this.batteryCharging = Boolean(bat.charging);
+            this.applyFpsCap();
           };
           syncBat();
           bat.addEventListener?.("levelchange", syncBat);
@@ -602,7 +621,9 @@ class LuminaApp {
     };
 
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
+      const visible = document.visibilityState === "visible";
+      this.handleDisplayVisibility(visible);
+      if (visible) {
         this.triggerWakeReaction(false);
       }
     });
@@ -612,6 +633,7 @@ class LuminaApp {
       void this.refreshAutoWeather();
     }
     window.setInterval(() => {
+      if (!this.isDisplayVisible || document.hidden) return;
       if (this.settings.weatherMode === "auto" && this.settings.weatherLat !== null) {
         void this.refreshAutoWeather();
       }
@@ -1077,6 +1099,46 @@ class LuminaApp {
     return "hot";
   }
 
+  private isRainWeatherEffect(effect: ResolvedWeatherEffect): boolean {
+    return (
+      effect === "rain" ||
+      effect === "heavy_rain" ||
+      effect === "drizzle" ||
+      effect === "freezing_rain" ||
+      effect === "thunder"
+    );
+  }
+
+  private getEffectiveMaxFps(): number {
+    if (this.settings.fpsMode === "30") return 30;
+    if (this.settings.fpsMode === "60") return 60;
+    const lowBattery =
+      this.batteryPct !== null && this.batteryPct <= 20 && !this.batteryCharging;
+    return this.isPowerSave || lowBattery ? 30 : 60;
+  }
+
+  private applyFpsCap(): void {
+    const fps = this.getEffectiveMaxFps();
+    this.ambient?.setMaxFps(fps);
+    this.avatar?.setMaxFps(fps);
+  }
+
+  private handleDisplayVisibility(visible: boolean): void {
+    this.isDisplayVisible = visible;
+    this.ambient?.setPaused(!visible);
+    this.avatar?.setPaused(!visible);
+    if (visible) {
+      this.applyFpsCap();
+      if (
+        this.settings.weatherMode === "auto" &&
+        this.settings.weatherLat !== null &&
+        Date.now() - this.weatherState.updatedAt >= 20 * 60 * 1000
+      ) {
+        void this.refreshAutoWeather();
+      }
+    }
+  }
+
   private applyWeatherVisuals(): void {
     const active = this.getActiveWeatherEffect();
     const isDay = this.resolveIsDay();
@@ -1132,9 +1194,12 @@ class LuminaApp {
 
   private async syncTiltSensor(requestPermissionFromGesture: boolean): Promise<void> {
     const enabled = this.settings.tiltSensorEnabled;
+    const isRainy = this.isRainWeatherEffect(this.getActiveWeatherEffect());
+    const shouldListen = enabled && isRainy;
     this.ambient?.setTiltSensorEnabled(enabled);
+    window.LuminaWallpaperBridge?.setRainSensorActive?.(isRainy);
 
-    if (!enabled) {
+    if (!shouldListen) {
       if (this.tiltListenerActive) {
         window.removeEventListener("deviceorientation", this.handleDeviceOrientation);
         this.tiltListenerActive = false;
@@ -2215,6 +2280,18 @@ class LuminaApp {
       </div>
 
       <div class="setting-section">
+        <h3>省エネ・フレームレート（FPS）</h3>
+        <div class="segmented-control" style="margin-bottom:6px;">
+          <button type="button" class="seg-btn ${s.fpsMode === "auto" ? "active" : ""}" data-fps-mode="auto">省エネ自動</button>
+          <button type="button" class="seg-btn ${s.fpsMode === "30" ? "active" : ""}" data-fps-mode="30">30fps 省エネ</button>
+          <button type="button" class="seg-btn ${s.fpsMode === "60" ? "active" : ""}" data-fps-mode="60">60fps なめらか</button>
+        </div>
+        <div class="hint-text">
+          現在の描画上限: <strong>${this.getEffectiveMaxFps()}fps</strong>（「省エネ自動」は残量20%以下・端末省電力時に自動で30fps化。傾きセンサーも雨天時のみ稼働します）
+        </div>
+      </div>
+
+      <div class="setting-section">
         <h3>アプリ内時計・確認ツール</h3>
         <div class="segmented-control" style="margin-bottom:10px;">
           <button type="button" class="seg-btn ${s.clockStyle === "hidden" ? "active" : ""}" data-clock="hidden">時計なし（推奨）</button>
@@ -2883,6 +2960,15 @@ class LuminaApp {
         return;
       }
 
+      const fpsBtn = target.closest<HTMLElement>("[data-fps-mode]");
+      if (fpsBtn?.dataset.fpsMode) {
+        this.settings.fpsMode = fpsBtn.dataset.fpsMode as FpsMode;
+        saveSettings(this.settings);
+        this.applyFpsCap();
+        this.renderSettingsBody();
+        return;
+      }
+
       const clockBtn = target.closest<HTMLElement>("[data-clock]");
       if (clockBtn?.dataset.clock) {
         this.settings.clockStyle = clockBtn.dataset.clock as ClockStyle;
@@ -2987,6 +3073,7 @@ class LuminaApp {
 
   private startClock(): void {
     const update = () => {
+      if (!this.isDisplayVisible || document.hidden) return;
       const now = new Date();
       this.clockTimeEl.textContent = formatTimeNow();
       this.clockDateEl.textContent = formatDateNow();

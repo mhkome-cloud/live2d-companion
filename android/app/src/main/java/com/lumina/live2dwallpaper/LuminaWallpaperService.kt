@@ -44,6 +44,7 @@ class LuminaWallpaperService : WallpaperService() {
         private var sensorManager: SensorManager? = null
         private var gravitySensor: Sensor? = null
         private var tiltSensorEnabled = false
+        private var rainEffectActive = false
         private var sensorRegistered = false
         private var filteredGx = 0f
         private var filteredGy = 1f
@@ -100,14 +101,30 @@ class LuminaWallpaperService : WallpaperService() {
                     applySavedSettingsToWebView()
                     if (pageLoaded) {
                         val (pct, charging) = readBatteryInfo()
+                        val powerSave = isPowerSaveMode()
                         wv.evaluateJavascript(
-                            "window.__luminaWake && window.__luminaWake($pct, $charging);",
+                            "window.__luminaVisibility && window.__luminaVisibility(true); window.__luminaWake && window.__luminaWake($pct, $charging, $powerSave);",
                             null
                         )
                     }
                 } else {
+                    if (pageLoaded) {
+                        wv.evaluateJavascript(
+                            "window.__luminaVisibility && window.__luminaVisibility(false);",
+                            null
+                        )
+                    }
                     wv.onPause()
                 }
+            }
+        }
+
+        private fun isPowerSaveMode(): Boolean {
+            return try {
+                val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                pm?.isPowerSaveMode == true
+            } catch (_: Throwable) {
+                false
             }
         }
 
@@ -130,7 +147,7 @@ class LuminaWallpaperService : WallpaperService() {
         }
 
         override fun onSensorChanged(event: SensorEvent) {
-            if (!isVisible || !tiltSensorEnabled || !pageLoaded) return
+            if (!isVisible || !tiltSensorEnabled || !rainEffectActive || !pageLoaded) return
             // Android sensor axes in portrait: +X right, +Y up; gravity vector in screen coords (+X right, +Y down)
             val rawGx = (-event.values[0] / SensorManager.GRAVITY_EARTH).coerceIn(-1.25f, 1.25f)
             val rawGy = (event.values[1] / SensorManager.GRAVITY_EARTH).coerceIn(-1.25f, 1.25f)
@@ -169,7 +186,7 @@ class LuminaWallpaperService : WallpaperService() {
         private fun updateTiltSensorRegistration() {
             val sm = sensorManager ?: return
             val sensor = gravitySensor ?: return
-            val shouldRegister = isVisible && tiltSensorEnabled
+            val shouldRegister = isVisible && tiltSensorEnabled && rainEffectActive
             if (shouldRegister && !sensorRegistered) {
                 sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
                 sensorRegistered = true
@@ -272,6 +289,17 @@ class LuminaWallpaperService : WallpaperService() {
                     allowContentAccess = false
                     mediaPlaybackRequiresUserGesture = false
                 }
+                addJavascriptInterface(object {
+                    @android.webkit.JavascriptInterface
+                    fun setRainSensorActive(active: Boolean) {
+                        mainHandler.post {
+                            if (rainEffectActive != active) {
+                                rainEffectActive = active
+                                updateTiltSensorRegistration()
+                            }
+                        }
+                    }
+                }, "LuminaWallpaperBridge")
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
                         view: WebView,

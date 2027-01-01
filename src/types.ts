@@ -114,6 +114,8 @@ export interface CharacterLayout {
   flipX: boolean;
 }
 
+export type FpsMode = "auto" | "30" | "60";
+
 export interface AppSettings {
   character: CharacterId;
   cropMode: CropMode;
@@ -140,6 +142,7 @@ export interface AppSettings {
   tempMode: TemperatureEffectMode;
   rainChromaticEnabled: boolean;
   tiltSensorEnabled: boolean;
+  fpsMode: FpsMode;
   weatherLat: number | null;
   weatherLon: number | null;
   weatherPlaceLabel: string;

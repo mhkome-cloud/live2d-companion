@@ -115,6 +115,8 @@ export class UnifiedAvatarController {
   private male: MaleAvatar | null = null;
   private eye: Live2DEyeAvatar | null = null;
   private tapCount = 0;
+  private maxFps = 60;
+  private paused = false;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -135,6 +137,8 @@ export class UnifiedAvatarController {
       });
       this.female.setScreenState("title");
       this.female.setWeather(this.currentWeather);
+      this.female.setMaxFps(this.maxFps);
+      this.female.setPaused(this.paused);
     } else if (config.character === "male") {
       this.male = new MaleAvatar({
         container: this.container,
@@ -144,6 +148,8 @@ export class UnifiedAvatarController {
         flipX: config.flipX,
       });
       this.male.setScreenState("title");
+      this.male.setMaxFps(this.maxFps);
+      this.male.setPaused(this.paused);
     } else {
       this.eye = new Live2DEyeAvatar({
         container: this.container,
@@ -154,7 +160,23 @@ export class UnifiedAvatarController {
       });
       this.eye.setScreenState("title");
       this.eye.setWeather(this.currentWeather);
+      this.eye.setMaxFps(this.maxFps);
+      this.eye.setPaused(this.paused);
     }
+  }
+
+  public setMaxFps(fps: number): void {
+    this.maxFps = Math.max(15, Math.min(60, fps));
+    this.female?.setMaxFps(this.maxFps);
+    this.male?.setMaxFps(this.maxFps);
+    this.eye?.setMaxFps(this.maxFps);
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.female?.setPaused(paused);
+    this.male?.setPaused(paused);
+    this.eye?.setPaused(paused);
   }
 
   public setWeather(weather: ResolvedWeatherEffect): void {

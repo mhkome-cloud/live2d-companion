@@ -1919,13 +1919,34 @@ export class AmbientCanvas {
     this.lightningAlpha = 0.38 + Math.random() * 0.22;
   }
 
+  private maxFps = 60;
+  private paused = false;
+
+  public setMaxFps(fps: number): void {
+    this.maxFps = Math.max(15, Math.min(60, fps));
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) {
+      this.lastTime = performance.now();
+    }
+  }
+
   private start(): void {
     this.lastTime = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+      this.rafId = requestAnimationFrame(tick);
+      if (this.paused || document.hidden) {
+        this.lastTime = now;
+        return;
+      }
+      const minIntervalMs = 1000 / this.maxFps - 1.5;
+      const elapsedMs = now - this.lastTime;
+      if (elapsedMs < minIntervalMs) return;
+      const dt = Math.min(elapsedMs / 1000, 0.06);
       this.lastTime = now;
       this.render(dt, now / 1000);
-      this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }
