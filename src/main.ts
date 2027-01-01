@@ -12,8 +12,10 @@ import type {
   CompanionPose,
   CropMode,
   DayNightMode,
+  ResolvedTempEffect,
   ResolvedThemeId,
   ResolvedWeatherEffect,
+  TemperatureEffectMode,
   WeatherEffectMode,
   WeatherState,
 } from "./types";
@@ -35,6 +37,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   dayNightMode: "auto",
   particlesEnabled: true,
   weatherMode: "auto",
+  tempMode: "auto",
+  rainChromaticEnabled: true,
   weatherLat: null,
   weatherLon: null,
   weatherPlaceLabel: "",
@@ -67,6 +71,16 @@ const WEATHER_OPTIONS: Array<{ id: WeatherEffectMode; icon: string; label: strin
   { id: "snow", icon: "❄️", label: "雪" },
   { id: "heavy_snow", icon: "🌨️", label: "大雪" },
   { id: "thunder", icon: "⚡", label: "雷雨" },
+  { id: "off", icon: "🚫", label: "OFF" },
+];
+
+const TEMP_OPTIONS: Array<{ id: TemperatureEffectMode; icon: string; label: string }> = [
+  { id: "auto", icon: "📍", label: "自動" },
+  { id: "freezing", icon: "🧊", label: "氷点下" },
+  { id: "cold", icon: "🧣", label: "寒い" },
+  { id: "mild", icon: "🙂", label: "快適" },
+  { id: "warm", icon: "🌤️", label: "暖かい" },
+  { id: "hot", icon: "🔥", label: "猛暑" },
   { id: "off", icon: "🚫", label: "OFF" },
 ];
 
@@ -108,6 +122,8 @@ function parseQueryOverrides(): Partial<AppSettings> {
   if (theme && THEME_SWATCHES.some((t) => t.id === theme)) overrides.theme = theme;
   const weather = params.get("weather") as WeatherEffectMode | null;
   if (weather && WEATHER_OPTIONS.some((w) => w.id === weather)) overrides.weatherMode = weather;
+  const temp = params.get("temp") as TemperatureEffectMode | null;
+  if (temp && TEMP_OPTIONS.some((t) => t.id === temp)) overrides.tempMode = temp;
   const time = params.get("time");
   if (time === "day" || time === "night" || time === "auto") overrides.dayNightMode = time;
   const frame = params.get("frame");
@@ -118,6 +134,7 @@ function parseQueryOverrides(): Partial<AppSettings> {
   if (crop === "bust" || crop === "full") overrides.cropMode = crop;
   if (params.get("flip") === "1") overrides.flipX = true;
   if (params.get("particles") === "0") overrides.particlesEnabled = false;
+  if (params.get("chromatic") === "0") overrides.rainChromaticEnabled = false;
   return overrides;
 }
 
@@ -739,12 +756,26 @@ class LuminaApp {
     return this.settings.weatherMode;
   }
 
+  private resolveTempEffect(): ResolvedTempEffect {
+    if (this.settings.tempMode !== "auto") return this.settings.tempMode;
+    const t = this.weatherState.temperatureC;
+    if (t === null) return "mild";
+    if (t <= 0) return "freezing";
+    if (t <= 8) return "cold";
+    if (t <= 23) return "mild";
+    if (t <= 29) return "warm";
+    return "hot";
+  }
+
   private applyWeatherVisuals(): void {
     const active = this.getActiveWeatherEffect();
     const isDay = this.resolveIsDay();
+    const temp = this.resolveTempEffect();
     this.shell.dataset.weather = active;
     this.shell.dataset.time = isDay ? "day" : "night";
     this.ambient?.setWeather(active, isDay);
+    this.ambient?.setTemperatureEffect(temp);
+    this.ambient?.setRainChromaticEnabled(this.settings.rainChromaticEnabled);
     this.updateMockLockHeader();
   }
 
@@ -849,8 +880,10 @@ class LuminaApp {
 
     if (resolved === "custom" && this.settings.customBgDataUrl) {
       this.shell.style.backgroundImage = `url("${this.settings.customBgDataUrl}")`;
+      this.ambient.setCustomBgDataUrl(this.settings.customBgDataUrl);
     } else {
       this.shell.style.backgroundImage = "";
+      this.ambient.setCustomBgDataUrl(null);
     }
 
     this.ambient.setTheme(resolved);
@@ -918,6 +951,7 @@ class LuminaApp {
     const aiReady = Boolean(s.geminiApiKey.trim()) || this.serverGeminiConfigured;
     const activeWeather = this.getActiveWeatherEffect();
     const moonInfo = getMoonPhaseLabel(getMoonPhase(new Date()));
+    const moonImgUrl = this.ambient?.getMoonPreviewDataUrl() ?? "";
     const weatherStatusText = this.weatherFetching
       ? "現在地の天気を取得中..."
       : s.weatherMode === "auto"
@@ -961,8 +995,32 @@ class LuminaApp {
           <button type="button" class="seg-btn ${s.dayNightMode === "night" ? "active" : ""}" data-daynight="night">🌙 夜（月あり）</button>
         </div>
         <div class="weather-status-row">
-          <span>${escapeHtml(weatherStatusText)}<br/><small>${moonInfo.icon} 本日の月: ${moonInfo.name}（月齢 ${moonInfo.age}）</small></span>
+          <div>
+            <div>${escapeHtml(weatherStatusText)}</div>
+            <div class="moon-inline">
+              ${moonImgUrl ? `<img class="moon-thumb" src="${moonImgUrl}" alt="本日の月" />` : ""}
+              <small>本日の月: ${moonInfo.name}（月齢 ${moonInfo.age}）</small>
+            </div>
+          </div>
           <button type="button" class="small-btn" data-action="fetch-location-weather">📍 現在地取得</button>
+        </div>
+        <label class="toggle-row" style="margin-top:6px;">
+          <span>雨粒の縁の虹色屈折（スペクトラム色収差）</span>
+          <input type="checkbox" ${s.rainChromaticEnabled ? "checked" : ""} data-toggle="rainChromaticEnabled" />
+        </label>
+      </div>
+
+      <div class="setting-section">
+        <h3>気温エフェクト（霜・冷気・暖気・陽炎）</h3>
+        <div class="weather-grid">
+          ${TEMP_OPTIONS.map(
+            (tp) => `
+            <button type="button" class="weather-chip ${s.tempMode === tp.id ? "active" : ""}" data-select-temp="${tp.id}">
+              <span>${tp.icon}</span>
+              <span>${tp.label}</span>
+            </button>
+          `
+          ).join("")}
         </div>
       </div>
 
@@ -1371,6 +1429,15 @@ class LuminaApp {
         return;
       }
 
+      const tempBtn = target.closest<HTMLElement>("[data-select-temp]");
+      if (tempBtn?.dataset.selectTemp) {
+        this.settings.tempMode = tempBtn.dataset.selectTemp as TemperatureEffectMode;
+        saveSettings(this.settings);
+        this.applyWeatherVisuals();
+        this.renderSettingsBody();
+        return;
+      }
+
       const presetBtn = target.closest<HTMLElement>("[data-layout-preset]");
       if (presetBtn?.dataset.layoutPreset) {
         const preset = LAYOUT_PRESETS[presetBtn.dataset.layoutPreset];
@@ -1459,6 +1526,9 @@ class LuminaApp {
       if (!key) return;
       if (key === "wakeReactionEnabled") {
         this.settings.wakeReactionEnabled = input.checked;
+      } else if (key === "rainChromaticEnabled") {
+        this.settings.rainChromaticEnabled = input.checked;
+        this.ambient.setRainChromaticEnabled(input.checked);
       } else if (key === "trackPointer") {
         this.settings.trackPointer = input.checked;
         this.avatar.setTrackPointer(input.checked);

@@ -37,6 +37,17 @@ export type WeatherEffectMode =
 
 export type ResolvedWeatherEffect = Exclude<WeatherEffectMode, "auto">;
 
+export type TemperatureEffectMode =
+  | "auto"
+  | "freezing"
+  | "cold"
+  | "mild"
+  | "warm"
+  | "hot"
+  | "off";
+
+export type ResolvedTempEffect = Exclude<TemperatureEffectMode, "auto">;
+
 export interface WeatherState {
   effect: ResolvedWeatherEffect;
   temperatureC: number | null;
@@ -82,6 +93,8 @@ export interface AppSettings {
   dayNightMode: DayNightMode;
   particlesEnabled: boolean;
   weatherMode: WeatherEffectMode;
+  tempMode: TemperatureEffectMode;
+  rainChromaticEnabled: boolean;
   weatherLat: number | null;
   weatherLon: number | null;
   weatherPlaceLabel: string;

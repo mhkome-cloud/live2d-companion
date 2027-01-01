@@ -957,6 +957,23 @@ body,
   color: var(--fg-muted);
 }
 
+.moon-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.moon-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #1e293b 0%, #020617 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
 .preset-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
