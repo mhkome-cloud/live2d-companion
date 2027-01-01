@@ -1,15 +1,17 @@
 import "./styles.css";
-import { AmbientCanvas } from "./ambientCanvas";
+import { AmbientCanvas, getMoonPhase, getMoonPhaseLabel } from "./ambientCanvas";
 import { CHARACTER_META, UnifiedAvatarController } from "./avatarController";
 import type {
   AppSettings,
   BackgroundThemeId,
+  BustFrameStyle,
   CharacterId,
   ChatMessage,
   ClockStyle,
   CompanionExpression,
   CompanionPose,
   CropMode,
+  DayNightMode,
   ResolvedThemeId,
   ResolvedWeatherEffect,
   WeatherEffectMode,
@@ -21,6 +23,7 @@ const STORAGE_KEY = "lumina_live2d_settings_v2";
 const DEFAULT_SETTINGS: AppSettings = {
   character: "female",
   cropMode: "bust",
+  bustFrame: "brooch",
   flipX: false,
   scale: 0.9,
   offsetX: 0,
@@ -28,6 +31,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   trackPointer: true,
   eyeAutoGaze: false,
   theme: "auto",
+  dayNightMode: "auto",
   particlesEnabled: true,
   weatherMode: "auto",
   weatherLat: null,
@@ -97,6 +101,10 @@ function parseQueryOverrides(): Partial<AppSettings> {
   if (theme && THEME_SWATCHES.some((t) => t.id === theme)) overrides.theme = theme;
   const weather = params.get("weather") as WeatherEffectMode | null;
   if (weather && WEATHER_OPTIONS.some((w) => w.id === weather)) overrides.weatherMode = weather;
+  const time = params.get("time");
+  if (time === "day" || time === "night" || time === "auto") overrides.dayNightMode = time;
+  const frame = params.get("frame");
+  if (frame === "brooch" || frame === "curve" || frame === "none") overrides.bustFrame = frame;
   const clock = params.get("clock");
   if (clock === "large" || clock === "compact" || clock === "hidden") overrides.clockStyle = clock;
   const crop = params.get("crop");
@@ -138,9 +146,15 @@ function saveSettings(settings: AppSettings): void {
   }
 }
 
-function resolveTheme(theme: BackgroundThemeId, hasCustomBg: boolean): ResolvedThemeId {
+function resolveTheme(
+  theme: BackgroundThemeId,
+  hasCustomBg: boolean,
+  dayNightMode: DayNightMode
+): ResolvedThemeId {
   if (theme === "custom" && hasCustomBg) return "custom";
   if (theme !== "auto" && theme !== "custom") return theme;
+  if (dayNightMode === "night") return "midnight";
+  if (dayNightMode === "day") return "daylight";
   const hour = new Date().getHours();
   if (hour >= 5 && hour < 11) return "morning";
   if (hour >= 11 && hour < 17) return "daylight";
@@ -245,6 +259,7 @@ class LuminaApp {
   private mockLockDateEl!: HTMLElement;
   private bubbleEl!: HTMLElement;
   private stageEl!: HTMLElement;
+  private avatarHostEl!: HTMLElement;
   private actionStripEl!: HTMLElement;
   private navCharLabelEl!: HTMLElement;
   private drawerBackdrop!: HTMLElement;
@@ -266,7 +281,7 @@ class LuminaApp {
   public async init(): Promise<void> {
     this.renderShell();
     this.ambient = new AmbientCanvas(this.shell.querySelector(".ambient-canvas") as HTMLCanvasElement);
-    this.avatar = new UnifiedAvatarController(this.stageEl);
+    this.avatar = new UnifiedAvatarController(this.avatarHostEl);
 
     (["female", "male", "eye"] as CharacterId[]).forEach((id) => {
       this.messages[id] = [
@@ -332,6 +347,7 @@ class LuminaApp {
           this.avatar.setTrackPointer(this.settings.trackPointer);
           this.avatar.setEyeAutoGaze(this.settings.eyeAutoGaze);
           this.applyStageTransform();
+          this.applyBustFrame();
         }
       } catch {
         // ignore invalid config JSON
@@ -419,7 +435,70 @@ class LuminaApp {
         <div class="speech-bubble" role="status" aria-live="polite"></div>
 
         <main class="avatar-stage-wrap">
-          <div class="avatar-stage" title="タップでリアクション、ダブルタップで特別モーション"></div>
+          <div class="avatar-stage" data-bust-frame="brooch" title="タップでリアクション、ダブルタップで特別モーション">
+            <div class="avatar-canvas-host"></div>
+            <svg class="bust-frame-svg" viewBox="0 0 400 480" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <clipPath id="bust-arc-clip" clipPathUnits="objectBoundingBox">
+                  <path d="M 0,0 L 1,0 L 1,0.885 Q 0.5,1.02 0,0.885 Z" />
+                </clipPath>
+                <linearGradient id="brooch-gold" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="rgba(255,255,255,0)" />
+                  <stop offset="16%" stop-color="rgba(248,236,204,0.85)" />
+                  <stop offset="50%" stop-color="rgba(255,252,240,0.98)" />
+                  <stop offset="84%" stop-color="rgba(248,236,204,0.85)" />
+                  <stop offset="100%" stop-color="rgba(255,255,255,0)" />
+                </linearGradient>
+                <linearGradient id="brooch-inner" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="rgba(255,255,255,0)" />
+                  <stop offset="22%" stop-color="rgba(226,232,240,0.55)" />
+                  <stop offset="50%" stop-color="rgba(255,255,255,0.88)" />
+                  <stop offset="78%" stop-color="rgba(226,232,240,0.55)" />
+                  <stop offset="100%" stop-color="rgba(255,255,255,0)" />
+                </linearGradient>
+                <filter id="brooch-glow" x="-10%" y="-20%" width="120%" height="140%">
+                  <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(15,23,42,0.32)" />
+                </filter>
+              </defs>
+
+              <!-- Brooch style: elegant double curved rim + center starlight clasp -->
+              <g class="frame-brooch-only" filter="url(#brooch-glow)">
+                <path
+                  d="M 28,427 Q 200,486 372,427"
+                  fill="none"
+                  stroke="url(#brooch-gold)"
+                  stroke-width="4.2"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M 52,438 Q 200,491 348,438"
+                  fill="none"
+                  stroke="url(#brooch-inner)"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
+                <circle cx="132" cy="452" r="2.2" fill="rgba(255,252,240,0.85)" />
+                <circle cx="268" cy="452" r="2.2" fill="rgba(255,252,240,0.85)" />
+                <path
+                  d="M 200,449 L 204.5,456.5 L 212,461 L 204.5,465.5 L 200,473 L 195.5,465.5 L 188,461 L 195.5,456.5 Z"
+                  fill="#fffdf5"
+                  stroke="rgba(217,199,154,0.9)"
+                  stroke-width="1"
+                />
+              </g>
+
+              <!-- Simple curve style: clean minimal curved arc -->
+              <g class="frame-curve-only" filter="url(#brooch-glow)">
+                <path
+                  d="M 32,428 Q 200,485 368,428"
+                  fill="none"
+                  stroke="url(#brooch-inner)"
+                  stroke-width="2.6"
+                  stroke-linecap="round"
+                />
+              </g>
+            </svg>
+          </div>
         </main>
 
         <div class="hud-dock">
@@ -521,6 +600,7 @@ class LuminaApp {
     this.mockLockDateEl = root.querySelector(".mock-lock-date-weather")!;
     this.bubbleEl = root.querySelector(".speech-bubble")!;
     this.stageEl = root.querySelector(".avatar-stage")!;
+    this.avatarHostEl = root.querySelector(".avatar-canvas-host")!;
     this.actionStripEl = root.querySelector(".action-strip")!;
     this.navCharLabelEl = root.querySelector(".nav-char-label")!;
     this.drawerBackdrop = root.querySelector(".drawer-backdrop")!;
@@ -535,6 +615,16 @@ class LuminaApp {
     this.bgFileInput = root.querySelector(".bg-file-input")!;
   }
 
+  private resolveIsDay(): boolean {
+    if (this.settings.dayNightMode === "day") return true;
+    if (this.settings.dayNightMode === "night") return false;
+    if (this.settings.weatherMode === "auto" && this.weatherState.updatedAt > 0) {
+      return this.weatherState.isDay;
+    }
+    const h = new Date().getHours();
+    return h >= 6 && h < 18;
+  }
+
   private getActiveWeatherEffect(): ResolvedWeatherEffect {
     if (this.settings.weatherMode === "auto") {
       return this.weatherState.effect;
@@ -544,13 +634,16 @@ class LuminaApp {
 
   private applyWeatherVisuals(): void {
     const active = this.getActiveWeatherEffect();
-    const isDay =
-      this.settings.weatherMode === "auto"
-        ? this.weatherState.isDay
-        : new Date().getHours() >= 6 && new Date().getHours() < 18;
+    const isDay = this.resolveIsDay();
     this.shell.dataset.weather = active;
+    this.shell.dataset.time = isDay ? "day" : "night";
     this.ambient?.setWeather(active, isDay);
     this.updateMockLockHeader();
+  }
+
+  private applyBustFrame(): void {
+    const showFrame = this.settings.character !== "eye" && this.settings.cropMode === "bust";
+    this.stageEl.dataset.bustFrame = showFrame ? this.settings.bustFrame : "none";
   }
 
   private updateMockLockHeader(): void {
@@ -583,6 +676,7 @@ class LuminaApp {
         label: typeof data.label === "string" ? data.label : "取得済み",
         updatedAt: Date.now(),
       };
+      this.applyTheme();
       this.applyWeatherVisuals();
     } catch {
       // keep previous weather state on network failure
@@ -637,7 +731,11 @@ class LuminaApp {
   }
 
   private applyTheme(): void {
-    const resolved = resolveTheme(this.settings.theme, Boolean(this.settings.customBgDataUrl));
+    const resolved = resolveTheme(
+      this.settings.theme,
+      Boolean(this.settings.customBgDataUrl),
+      this.settings.dayNightMode
+    );
     const light = isLightSurface(resolved);
     this.shell.dataset.theme = resolved;
     this.shell.dataset.surface = light ? "light" : "dark";
@@ -665,7 +763,11 @@ class LuminaApp {
   }
 
   private mountCurrentAvatar(): void {
-    const resolved = resolveTheme(this.settings.theme, Boolean(this.settings.customBgDataUrl));
+    const resolved = resolveTheme(
+      this.settings.theme,
+      Boolean(this.settings.customBgDataUrl),
+      this.settings.dayNightMode
+    );
     this.stageEl.classList.toggle("is-eye", this.settings.character === "eye");
     this.avatar.mount({
       character: this.settings.character,
@@ -676,6 +778,7 @@ class LuminaApp {
       eyeStrokeColor: this.getEyeStrokeColor(resolved),
     });
     this.applyStageTransform();
+    this.applyBustFrame();
 
     const meta = CHARACTER_META[this.settings.character];
     this.navCharLabelEl.textContent = meta.name;
@@ -707,6 +810,7 @@ class LuminaApp {
     const isEye = s.character === "eye";
     const aiReady = Boolean(s.geminiApiKey.trim()) || this.serverGeminiConfigured;
     const activeWeather = this.getActiveWeatherEffect();
+    const moonInfo = getMoonPhaseLabel(getMoonPhase(new Date()));
     const weatherStatusText = this.weatherFetching
       ? "現在地の天気を取得中..."
       : s.weatherMode === "auto"
@@ -733,7 +837,7 @@ class LuminaApp {
       </div>
 
       <div class="setting-section">
-        <h3>天気エフェクト連動</h3>
+        <h3>天気エフェクト・昼夜（月の満ち欠け）</h3>
         <div class="weather-grid">
           ${WEATHER_OPTIONS.map(
             (w) => `
@@ -744,8 +848,13 @@ class LuminaApp {
           `
           ).join("")}
         </div>
+        <div class="segmented-control" style="margin-bottom:8px;">
+          <button type="button" class="seg-btn ${s.dayNightMode === "auto" ? "active" : ""}" data-daynight="auto">昼夜：自動</button>
+          <button type="button" class="seg-btn ${s.dayNightMode === "day" ? "active" : ""}" data-daynight="day">☀️ 昼</button>
+          <button type="button" class="seg-btn ${s.dayNightMode === "night" ? "active" : ""}" data-daynight="night">🌙 夜（月あり）</button>
+        </div>
         <div class="weather-status-row">
-          <span>${escapeHtml(weatherStatusText)}</span>
+          <span>${escapeHtml(weatherStatusText)}<br/><small>${moonInfo.icon} 本日の月: ${moonInfo.name}（月齢 ${moonInfo.age}）</small></span>
           <button type="button" class="small-btn" data-action="fetch-location-weather">📍 現在地取得</button>
         </div>
       </div>
@@ -781,6 +890,17 @@ class LuminaApp {
           <div class="segmented-control" style="margin:10px 0;">
             <button type="button" class="seg-btn ${s.cropMode === "bust" ? "active" : ""}" data-crop="bust">バストアップ</button>
             <button type="button" class="seg-btn ${s.cropMode === "full" ? "active" : ""}" data-crop="full">全身表示</button>
+          </div>
+        `
+            : ""
+        }
+        ${
+          !isEye && s.cropMode === "bust"
+            ? `
+          <div class="segmented-control" style="margin-bottom:10px;">
+            <button type="button" class="seg-btn ${s.bustFrame === "brooch" ? "active" : ""}" data-bust-frame="brooch">縁：ブローチ風</button>
+            <button type="button" class="seg-btn ${s.bustFrame === "curve" ? "active" : ""}" data-bust-frame="curve">縁：シンプル曲線</button>
+            <button type="button" class="seg-btn ${s.bustFrame === "none" ? "active" : ""}" data-bust-frame="none">縁なし</button>
           </div>
         `
             : ""
@@ -1126,6 +1246,16 @@ class LuminaApp {
         return;
       }
 
+      const dayNightBtn = target.closest<HTMLElement>("[data-daynight]");
+      if (dayNightBtn?.dataset.daynight) {
+        this.settings.dayNightMode = dayNightBtn.dataset.daynight as DayNightMode;
+        saveSettings(this.settings);
+        this.applyTheme();
+        this.applyWeatherVisuals();
+        this.renderSettingsBody();
+        return;
+      }
+
       const presetBtn = target.closest<HTMLElement>("[data-layout-preset]");
       if (presetBtn?.dataset.layoutPreset) {
         const preset = LAYOUT_PRESETS[presetBtn.dataset.layoutPreset];
@@ -1137,8 +1267,18 @@ class LuminaApp {
           saveSettings(this.settings);
           this.avatar.setCropMode(preset.cropMode);
           this.applyStageTransform();
+          this.applyBustFrame();
           this.renderSettingsBody();
         }
+        return;
+      }
+
+      const bustFrameBtn = target.closest<HTMLElement>("[data-bust-frame]");
+      if (bustFrameBtn?.dataset.bustFrame) {
+        this.settings.bustFrame = bustFrameBtn.dataset.bustFrame as BustFrameStyle;
+        saveSettings(this.settings);
+        this.applyBustFrame();
+        this.renderSettingsBody();
         return;
       }
 
@@ -1161,6 +1301,7 @@ class LuminaApp {
         this.settings.cropMode = cropBtn.dataset.crop as CropMode;
         saveSettings(this.settings);
         this.avatar.setCropMode(this.settings.cropMode);
+        this.applyBustFrame();
         this.renderSettingsBody();
         return;
       }

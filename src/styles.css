@@ -289,10 +289,63 @@ body,
   margin-bottom: 10dvh;
 }
 
-.avatar-stage canvas {
+.avatar-canvas-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.avatar-stage[data-bust-frame="brooch"] .avatar-canvas-host,
+.avatar-stage[data-bust-frame="curve"] .avatar-canvas-host {
+  clip-path: url(#bust-arc-clip);
+  -webkit-clip-path: url(#bust-arc-clip);
+}
+
+.avatar-canvas-host canvas {
   width: 100% !important;
   height: 100% !important;
   display: block;
+}
+
+.bust-frame-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+  overflow: visible;
+  display: none;
+}
+
+.avatar-stage[data-bust-frame="brooch"] .bust-frame-svg,
+.avatar-stage[data-bust-frame="curve"] .bust-frame-svg {
+  display: block;
+}
+
+.bust-frame-svg .frame-brooch-only {
+  display: none;
+}
+.avatar-stage[data-bust-frame="brooch"] .bust-frame-svg .frame-brooch-only {
+  display: block;
+}
+
+.bust-frame-svg .frame-curve-only {
+  display: none;
+}
+.avatar-stage[data-bust-frame="curve"] .bust-frame-svg .frame-curve-only {
+  display: block;
+}
+
+.avatar-stage.is-eye .bust-frame-svg {
+  display: none !important;
+}
+.avatar-stage.is-eye .avatar-canvas-host {
+  clip-path: none !important;
+  -webkit-clip-path: none !important;
 }
 
 /* Tap ripple */

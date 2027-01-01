@@ -16,6 +16,10 @@ export type ClockStyle = "large" | "compact" | "hidden";
 
 export type CropMode = "bust" | "full";
 
+export type DayNightMode = "auto" | "day" | "night";
+
+export type BustFrameStyle = "brooch" | "curve" | "none";
+
 export type WeatherEffectMode =
   | "auto"
   | "clear"
@@ -60,6 +64,7 @@ export type CompanionPose =
 export interface AppSettings {
   character: CharacterId;
   cropMode: CropMode;
+  bustFrame: BustFrameStyle;
   flipX: boolean;
   scale: number;
   offsetX: number;
@@ -67,6 +72,7 @@ export interface AppSettings {
   trackPointer: boolean;
   eyeAutoGaze: boolean;
   theme: BackgroundThemeId;
+  dayNightMode: DayNightMode;
   particlesEnabled: boolean;
   weatherMode: WeatherEffectMode;
   weatherLat: number | null;
