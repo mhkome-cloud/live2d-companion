@@ -57,9 +57,13 @@ const THEME_SWATCHES: Array<{ id: BackgroundThemeId; label: string; preview: str
 const WEATHER_OPTIONS: Array<{ id: WeatherEffectMode; icon: string; label: string }> = [
   { id: "auto", icon: "📍", label: "現在地" },
   { id: "clear", icon: "☀️", label: "晴れ" },
+  { id: "partly_cloudy", icon: "⛅", label: "薄曇り" },
   { id: "cloudy", icon: "☁️", label: "くもり" },
+  { id: "fog", icon: "🌫️", label: "霧" },
+  { id: "drizzle", icon: "💧", label: "霧雨" },
   { id: "rain", icon: "🌦️", label: "雨" },
   { id: "heavy_rain", icon: "🌧️", label: "大雨" },
+  { id: "freezing_rain", icon: "🧊", label: "みぞれ" },
   { id: "snow", icon: "❄️", label: "雪" },
   { id: "heavy_snow", icon: "🌨️", label: "大雪" },
   { id: "thunder", icon: "⚡", label: "雷雨" },
@@ -192,12 +196,20 @@ function getWeatherGreeting(effect: ResolvedWeatherEffect): string | null {
       return "すごい大雪ですね🌨️ 足元に気をつけて暖かくしてくださいね！";
     case "snow":
       return "雪が降っていますね❄️ 暖かくしてくださいね！";
+    case "freezing_rain":
+      return "冷たいみぞれみたいですね🧊 路面が滑りやすいので気をつけて！";
     case "heavy_rain":
       return "強い大雨ですね🌧️ 外出のときは濡れないよう気をつけて！";
     case "rain":
       return "雨が降っていますね☔ 傘を忘れずに！";
+    case "drizzle":
+      return "しとしと霧雨ですね💧 落ち着いた時間になりそうです。";
+    case "fog":
+      return "霧が出ていて幻想的ですね🌫️ 移動のときは気をつけて！";
     case "thunder":
       return "雷雨みたいですね⚡ 安全な場所でお過ごしください！";
+    case "partly_cloudy":
+      return "穏やかな薄曇りですね⛅ 過ごしやすい一日になりますように！";
     case "clear":
       return "いいお天気ですね☀️ 素敵な一日になりますように！";
     default:
@@ -209,12 +221,20 @@ function getWeatherIcon(effect: ResolvedWeatherEffect): string {
   switch (effect) {
     case "clear":
       return "☀️";
+    case "partly_cloudy":
+      return "⛅";
     case "cloudy":
       return "☁️";
+    case "fog":
+      return "🌫️";
+    case "drizzle":
+      return "💧";
     case "rain":
       return "🌦️";
     case "heavy_rain":
       return "🌧️";
+    case "freezing_rain":
+      return "🧊";
     case "snow":
       return "❄️";
     case "heavy_snow":

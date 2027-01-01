@@ -351,12 +351,16 @@ app.get("/api/status", (_req, res) => {
 
 function mapWmoCodeToEffect(code) {
   if (code === 0 || code === 1) return { effect: "clear", label: "晴れ" };
-  if (code === 2 || code === 3 || code === 45 || code === 48) return { effect: "cloudy", label: "くもり" };
+  if (code === 2) return { effect: "partly_cloudy", label: "晴れ時々くもり" };
+  if (code === 3) return { effect: "cloudy", label: "くもり" };
+  if (code === 45 || code === 48) return { effect: "fog", label: "霧" };
+  if (code === 51 || code === 53 || code === 55) return { effect: "drizzle", label: "霧雨" };
+  if (code === 56 || code === 57 || code === 66 || code === 67) return { effect: "freezing_rain", label: "凍雨・みぞれ" };
+  if (code === 65 || code === 82) return { effect: "heavy_rain", label: "大雨" };
+  if (code === 61 || code === 63 || code === 80 || code === 81) return { effect: "rain", label: "雨" };
   if (code === 75 || code === 86) return { effect: "heavy_snow", label: "大雪" };
   if (code === 71 || code === 73 || code === 77 || code === 85) return { effect: "snow", label: "雪" };
   if (code >= 95 && code <= 99) return { effect: "thunder", label: "雷雨" };
-  if (code === 65 || code === 67 || code === 82) return { effect: "heavy_rain", label: "大雨" };
-  if ((code >= 51 && code <= 66) || code === 80 || code === 81) return { effect: "rain", label: "雨" };
   return { effect: "cloudy", label: "くもり" };
 }
 

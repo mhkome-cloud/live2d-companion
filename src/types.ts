@@ -23,9 +23,13 @@ export type BustFrameStyle = "brooch" | "curve" | "none";
 export type WeatherEffectMode =
   | "auto"
   | "clear"
+  | "partly_cloudy"
   | "cloudy"
+  | "fog"
+  | "drizzle"
   | "rain"
   | "heavy_rain"
+  | "freezing_rain"
   | "snow"
   | "heavy_snow"
   | "thunder"
