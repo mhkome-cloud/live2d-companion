@@ -89,6 +89,7 @@ export interface AppSettings {
   trackPointer: boolean;
   eyeAutoGaze: boolean;
   wakeReactionEnabled: boolean;
+  wakePoses: Record<CharacterId, CompanionPose[]>;
   ambientCommentEnabled: boolean;
   theme: BackgroundThemeId;
   dayNightMode: DayNightMode;

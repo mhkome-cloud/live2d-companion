@@ -33,6 +33,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   trackPointer: true,
   eyeAutoGaze: false,
   wakeReactionEnabled: true,
+  wakePoses: {
+    female: ["bye", "glint", "receive_light"],
+    male: ["bye", "ganbatte", "advice"],
+    eye: ["blink", "bye"],
+  },
   ambientCommentEnabled: true,
   theme: "auto",
   dayNightMode: "auto",
@@ -140,16 +145,34 @@ function parseQueryOverrides(): Partial<AppSettings> {
 }
 
 function loadSettings(): AppSettings {
-  let base: AppSettings = { ...DEFAULT_SETTINGS };
+  let base: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    wakePoses: {
+      female: [...DEFAULT_SETTINGS.wakePoses.female],
+      male: [...DEFAULT_SETTINGS.wakePoses.male],
+      eye: [...DEFAULT_SETTINGS.wakePoses.eye],
+    },
+  };
   try {
     const androidRaw = window.AndroidWallpaperBridge?.getSettings?.();
-    if (androidRaw) {
-      base = { ...base, ...JSON.parse(androidRaw) };
-    } else {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        base = { ...base, ...JSON.parse(raw) };
-      }
+    const raw = androidRaw || localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      base = {
+        ...base,
+        ...parsed,
+        wakePoses: {
+          female: Array.isArray(parsed.wakePoses?.female)
+            ? parsed.wakePoses.female
+            : [...DEFAULT_SETTINGS.wakePoses.female],
+          male: Array.isArray(parsed.wakePoses?.male)
+            ? parsed.wakePoses.male
+            : [...DEFAULT_SETTINGS.wakePoses.male],
+          eye: Array.isArray(parsed.wakePoses?.eye)
+            ? parsed.wakePoses.eye
+            : [...DEFAULT_SETTINGS.wakePoses.eye],
+        },
+      };
     }
   } catch {
     // fallback to defaults
@@ -471,6 +494,8 @@ class LuminaApp {
     }
   }
 
+  private lastWakePose: CompanionPose | null = null;
+
   private triggerWakeReaction(force = false): void {
     if (!force && !this.settings.wakeReactionEnabled) return;
     const now = Date.now();
@@ -482,29 +507,16 @@ class LuminaApp {
     const hour = new Date().getHours();
     const activeWeather = this.getActiveWeatherEffect();
 
-    // Expressive motion on screen wake-up
-    if (charId === "female") {
-      const mod = this.wakeCount % 3;
-      if (mod === 0) {
-        this.avatar.playPose("bye");
-      } else if (mod === 1) {
-        this.avatar.setExpression("happy", 2600);
-        this.avatar.playPose("glint");
-      } else {
-        this.avatar.playPose("receive_light");
-      }
-    } else if (charId === "male") {
-      const mod = this.wakeCount % 3;
-      if (mod === 0) {
-        this.avatar.playPose("bye");
-      } else if (mod === 1) {
-        this.avatar.playPose("ganbatte");
-      } else {
-        this.avatar.setExpression("happy", 2600);
-      }
+    // Randomly play one of the user's selected wake-up animations for this character
+    const pool = this.settings.wakePoses?.[charId] ?? [];
+    if (pool.length > 0) {
+      const candidates =
+        pool.length > 1 ? pool.filter((p) => p !== this.lastWakePose) : pool;
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+      this.lastWakePose = chosen;
+      this.avatar.playPose(chosen);
     } else {
       this.avatar.setExpression("happy", 2400);
-      this.avatar.playPose("blink");
     }
 
     const weatherLine = getWeatherGreeting(activeWeather);
@@ -1221,6 +1233,32 @@ class LuminaApp {
           <span>画面点灯時のリアクション（挨拶＆モーション）</span>
           <input type="checkbox" ${s.wakeReactionEnabled ? "checked" : ""} data-toggle="wakeReactionEnabled" />
         </label>
+        ${
+          s.wakeReactionEnabled
+            ? `
+          <div class="wake-pose-box">
+            <div class="wake-pose-header">
+              <span>点灯時に再生するアニメ（複数選択可）</span>
+              <span>${(s.wakePoses[s.character] ?? []).length}個からランダム</span>
+            </div>
+            <div class="wake-pose-grid">
+              ${CHARACTER_META[s.character].actions
+                .map((act) => {
+                  const selected = (s.wakePoses[s.character] ?? []).includes(act.id);
+                  return `
+                    <button type="button" class="wake-pose-chip ${selected ? "active" : ""}" data-toggle-wake-pose="${act.id}">
+                      <span>${selected ? "✓" : "+"}</span>
+                      <span>${act.icon}</span>
+                      <span>${escapeHtml(act.label)}</span>
+                    </button>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+            : ""
+        }
         <label class="toggle-row">
           <span>通知エリアのキャラひとこと表示</span>
           <input type="checkbox" ${s.ambientCommentEnabled ? "checked" : ""} data-toggle="ambientCommentEnabled" />
@@ -1635,6 +1673,23 @@ class LuminaApp {
         return;
       }
 
+      const wakePoseBtn = target.closest<HTMLElement>("[data-toggle-wake-pose]");
+      if (wakePoseBtn?.dataset.toggleWakePose) {
+        const pose = wakePoseBtn.dataset.toggleWakePose as CompanionPose;
+        const charId = this.settings.character;
+        const current = [...(this.settings.wakePoses[charId] ?? [])];
+        const idx = current.indexOf(pose);
+        if (idx >= 0) {
+          current.splice(idx, 1);
+        } else {
+          current.push(pose);
+        }
+        this.settings.wakePoses[charId] = current;
+        saveSettings(this.settings);
+        this.renderSettingsBody();
+        return;
+      }
+
       const clockBtn = target.closest<HTMLElement>("[data-clock]");
       if (clockBtn?.dataset.clock) {
         this.settings.clockStyle = clockBtn.dataset.clock as ClockStyle;
@@ -1673,6 +1728,9 @@ class LuminaApp {
       if (!key) return;
       if (key === "wakeReactionEnabled") {
         this.settings.wakeReactionEnabled = input.checked;
+        saveSettings(this.settings);
+        this.renderSettingsBody();
+        return;
       } else if (key === "ambientCommentEnabled") {
         this.settings.ambientCommentEnabled = input.checked;
         this.updateAmbientComment();
