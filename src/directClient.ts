@@ -1,0 +1,468 @@
+import type {
+  CharacterId,
+  CompanionExpression,
+  CompanionPose,
+  ResolvedWeatherEffect,
+  WeatherState,
+} from "./types";
+
+const VALID_EXPRESSIONS = new Set<CompanionExpression>([
+  "normal",
+  "happy",
+  "surprised",
+  "focused",
+  "cheer",
+  "miss",
+  "blow",
+]);
+
+const VALID_POSES = new Set<CompanionPose>([
+  "none",
+  "bye",
+  "ganbatte",
+  "thumbsup_blow",
+  "receive_light",
+  "advice",
+  "bigEar",
+  "sendLight",
+  "glint",
+  "blink",
+]);
+
+const SYSTEM_PROMPTS: Record<CharacterId, string> = {
+  female: `あなたはスマホのライブ壁紙に住む優しい女性コンパニオン「ミナ」です。
+明るくて親しみやすく、ユーザーに寄り添う短い日本語（1〜2文、60文字以内）で返答してください。
+必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss|blow","pose":"none|bye|ganbatte|thumbsup_blow|receive_light|glint"}`,
+  male: `あなたはスマホのライブ壁紙に住む頼もしくて少しお茶目な男性コンパニオン「ハルト」です。
+落ち着いた優しい口調で、ユーザーを応援したり相談に乗る短い日本語（1〜2文、60文字以内）で返答してください。
+必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss|blow","pose":"none|bye|ganbatte|advice|bigEar|sendLight|receive_light"}`,
+  eye: `あなたはスマホの画面からじっとこちらを見つめる不思議な「目」のマスコット「アイ」です。
+少しミステリアスだけど可愛げのある短い日本語（1〜2文、55文字以内）で返答してください。
+必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss","pose":"none|blink"}`,
+};
+
+export interface DirectChatResult {
+  reply: string;
+  expression: CompanionExpression;
+  pose: CompanionPose;
+  source: "gemini" | "local";
+  interactionId: string | null;
+}
+
+function getTimePeriod(hour: number): "morning" | "daylight" | "sunset" | "midnight" {
+  if (hour >= 5 && hour < 11) return "morning";
+  if (hour >= 11 && hour < 17) return "daylight";
+  if (hour >= 17 && hour < 20) return "sunset";
+  return "midnight";
+}
+
+export function generateInstantLocalReply(
+  character: CharacterId,
+  message: string,
+  clientHour: number
+): DirectChatResult {
+  const text = message.trim();
+  const period = getTimePeriod(clientHour);
+  const pick = <T>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+
+  if (/おはよ|朝|モーニング/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "おはよう！今日もいい一日にしよう。無理せず自分のペースでな。",
+        expression: "happy",
+        pose: "bye",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "おはよう…まぶたを開けたら、きみが見えたよ。",
+        expression: "happy",
+        pose: "blink",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    return {
+      reply: "おはようございます！今日も一緒に楽しく過ごしましょうね♪",
+      expression: "happy",
+      pose: "bye",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  if (/おやすみ|眠い|ねむい|寝る/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "今日もお疲れさま。ゆっくり休んで、また明日話そうな。",
+        expression: "happy",
+        pose: "bye",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "おやすみ…きみが眠るまで、静かに見守ってるね。",
+        expression: "normal",
+        pose: "blink",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    return {
+      reply: "おやすみなさい。いい夢が見られますように、そっと見守ってますね。",
+      expression: "happy",
+      pose: "receive_light",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  if (/バイバイ|またね|さよなら|じゃあね/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "またいつでも話しかけてくれよ！待ってるからな。",
+        expression: "happy",
+        pose: "bye",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "またすぐ会えるよね？ここでずっと見てるから。",
+        expression: "surprised",
+        pose: "blink",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    return {
+      reply: "またね！いつでもここでお待ちしてますよ〜！",
+      expression: "happy",
+      pose: "bye",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  if (/疲れ|つかれ|しんどい|つらい|大変/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "よく頑張ったな。少し深呼吸して、肩の力を抜いていこう。",
+        expression: "cheer",
+        pose: "advice",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "お疲れさま…少し画面から目を離して休んでもいいんだよ。",
+        expression: "miss",
+        pose: "blink",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    return {
+      reply: "お疲れさまです…！無理しすぎないで、少し休憩してくださいね。",
+      expression: "cheer",
+      pose: "receive_light",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  if (/応援|がんば|頑張|エール|励ま/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "きみなら絶対できる！俺がここでずっと応援してるからな！",
+        expression: "cheer",
+        pose: "ganbatte",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "じーっと応援してるよ！きみの一歩、ちゃんと見てるから。",
+        expression: "cheer",
+        pose: "blink",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    return {
+      reply: "ファイトです！きっとうまくいきますよ、全力で応援してます！",
+      expression: "cheer",
+      pose: "ganbatte",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  if (/何時|時間|いま/.test(text)) {
+    const now = new Date();
+    const hh = String(clientHour).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    return {
+      reply:
+        character === "eye"
+          ? `今は ${hh}:${mm} だよ。時間の流れって不思議だね。`
+          : `今は ${hh}:${mm} ですよ！ちょっとひと息つきますか？`,
+      expression: "focused",
+      pose: character === "male" ? "advice" : character === "female" ? "glint" : "blink",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  if (/光|まほう|魔法|キラキラ/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "よし、きみへ元気の光を届けるぞ！受け取ってくれ！",
+        expression: "happy",
+        pose: "sendLight",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "瞳の奥がキラッと光ったよ。見えるかな？",
+        expression: "surprised",
+        pose: "blink",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    return {
+      reply: "ふーっ♪ 小さな光の粒、きみのもとへ飛んでいけ〜！",
+      expression: "blow",
+      pose: "thumbsup_blow",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  if (/かわいい|可愛い|かっこいい|好き|ありがとう|最高/.test(text)) {
+    if (character === "male") {
+      return {
+        reply: "おっ、そう言ってもらえると照れるな！ありがとう！",
+        expression: "happy",
+        pose: "ganbatte",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    if (character === "eye") {
+      return {
+        reply: "えへへ、うれしいな。もっとこっちを見ててね。",
+        expression: "happy",
+        pose: "blink",
+        source: "local",
+        interactionId: null,
+      };
+    }
+    return {
+      reply: "わぁ、ありがとうございます！なんだか心がぽかぽかします♪",
+      expression: "happy",
+      pose: "glint",
+      source: "local",
+      interactionId: null,
+    };
+  }
+
+  const pools: Record<CharacterId, Array<{ reply: string; expression: CompanionExpression; pose: CompanionPose }>> = {
+    female: [
+      { reply: "そうなんですね！もっと詳しく聞かせてください♪", expression: "happy", pose: "none" },
+      { reply: "ふふ、画面をタップしたり話しかけてもらえると嬉しいです！", expression: "happy", pose: "glint" },
+      {
+        reply:
+          period === "midnight"
+            ? "静かな夜ですね。ゆっくりお話ししましょう。"
+            : "いい気分転換になりますね！いつでも話しかけてください。",
+        expression: "normal",
+        pose: "receive_light",
+      },
+      { reply: "今日もいいことがありますように！応援してますね。", expression: "cheer", pose: "ganbatte" },
+    ],
+    male: [
+      { reply: "なるほどな！そういう視点、俺は好きだぜ。", expression: "happy", pose: "advice" },
+      { reply: "うんうん、しっかり聞いてるぞ。続けなよ。", expression: "focused", pose: "bigEar" },
+      {
+        reply:
+          period === "sunset"
+            ? "そろそろ夕方だな。今日の調子はどうだ？"
+            : "いつでもここで待ってるから、気楽に話しかけてくれ。",
+        expression: "normal",
+        pose: "none",
+      },
+      { reply: "よし、その調子でいこう！応援してるぞ。", expression: "cheer", pose: "ganbatte" },
+    ],
+    eye: [
+      { reply: "ふむふむ…きみの言葉、ちゃんと瞳に映ってるよ。", expression: "focused", pose: "blink" },
+      { reply: "指で画面をなぞると、ぼくの視線もついていくんだよ。", expression: "happy", pose: "blink" },
+      {
+        reply:
+          period === "midnight"
+            ? "夜更かしさんだね。ぼくも起きて付き合うよ。"
+            : "きみと話す時間、なんだか落ち着くな。",
+        expression: "normal",
+        pose: "none",
+      },
+    ],
+  };
+
+  const chosen = pick(pools[character]);
+  return { ...chosen, source: "local", interactionId: null };
+}
+
+function extractTextFromInteractionResponse(data: Record<string, unknown>): string {
+  if (typeof data.output_text === "string" && data.output_text.trim()) {
+    return data.output_text.trim();
+  }
+  const steps = Array.isArray(data.steps) ? data.steps : [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i] as Record<string, unknown>;
+    if (step?.type === "model_output" && Array.isArray(step.content)) {
+      const texts = step.content
+        .filter((c): c is { type: string; text: string } => Boolean(c && c.type === "text" && typeof c.text === "string"))
+        .map((c) => c.text);
+      if (texts.length > 0) return texts.join("").trim();
+    }
+  }
+  const outputs = Array.isArray(data.outputs) ? data.outputs : [];
+  for (let i = outputs.length - 1; i >= 0; i--) {
+    const item = outputs[i] as Record<string, unknown>;
+    if (item?.type === "text" && typeof item.text === "string") {
+      return item.text.trim();
+    }
+  }
+  return "";
+}
+
+function parseModelJson(
+  rawText: string,
+  character: CharacterId
+): { reply: string; expression: CompanionExpression; pose: CompanionPose } | null {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+
+  try {
+    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+    const reply = typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : null;
+    if (!reply) return null;
+    const expression = VALID_EXPRESSIONS.has(parsed.expression as CompanionExpression)
+      ? (parsed.expression as CompanionExpression)
+      : "happy";
+    const pose = VALID_POSES.has(parsed.pose as CompanionPose)
+      ? (parsed.pose as CompanionPose)
+      : "none";
+    return { reply, expression, pose };
+  } catch {
+    if (cleaned.length > 0 && cleaned.length < 240) {
+      return {
+        reply: cleaned,
+        expression: "happy",
+        pose: character === "eye" ? "blink" : "none",
+      };
+    }
+    return null;
+  }
+}
+
+/**
+ * Calls Google Gemini Interactions API directly from the Android APK (zero Cloud Run hop / zero cold start).
+ */
+export async function callGeminiDirect(opts: {
+  apiKey: string;
+  character: CharacterId;
+  message: string;
+  previousInteractionId: string | null;
+}): Promise<DirectChatResult | null> {
+  const body: Record<string, unknown> = {
+    model: "gemini-helium",
+    system_instruction: SYSTEM_PROMPTS[opts.character],
+    input: opts.message,
+    generation_config: {
+      thinking_level: "low",
+    },
+  };
+  if (opts.previousInteractionId) {
+    body.previous_interaction_id = opts.previousInteractionId;
+  }
+
+  const res = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": opts.apiKey,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Gemini Direct HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as Record<string, unknown>;
+  const rawText = extractTextFromInteractionResponse(data);
+  const parsed = parseModelJson(rawText, opts.character);
+  if (!parsed) return null;
+
+  return {
+    ...parsed,
+    source: "gemini",
+    interactionId: typeof data.id === "string" ? data.id : null,
+  };
+}
+
+function mapWmoCodeToEffect(code: number): { effect: ResolvedWeatherEffect; label: string } {
+  if (code === 0 || code === 1) return { effect: "clear", label: "晴れ" };
+  if (code === 2) return { effect: "partly_cloudy", label: "晴れ時々くもり" };
+  if (code === 3) return { effect: "cloudy", label: "くもり" };
+  if (code === 45 || code === 48) return { effect: "fog", label: "霧" };
+  if (code === 51 || code === 53 || code === 55) return { effect: "drizzle", label: "霧雨" };
+  if (code === 56 || code === 57 || code === 66 || code === 67)
+    return { effect: "freezing_rain", label: "凍雨・みぞれ" };
+  if (code === 65 || code === 82) return { effect: "heavy_rain", label: "大雨" };
+  if (code === 61 || code === 63 || code === 80 || code === 81) return { effect: "rain", label: "雨" };
+  if (code === 75 || code === 86) return { effect: "heavy_snow", label: "大雪" };
+  if (code === 71 || code === 73 || code === 77 || code === 85) return { effect: "snow", label: "雪" };
+  if (code >= 95 && code <= 99) return { effect: "thunder", label: "雷雨" };
+  return { effect: "cloudy", label: "くもり" };
+}
+
+/**
+ * Fetches current weather directly from Open-Meteo in Android APK mode (zero Cloud Run hop).
+ */
+export async function fetchOpenMeteoDirect(lat: number, lon: number): Promise<WeatherState> {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&timezone=auto`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    current?: { temperature_2m?: number; weather_code?: number; is_day?: number };
+  };
+  const current = data.current || {};
+  const code = typeof current.weather_code === "number" ? current.weather_code : 0;
+  const mapped = mapWmoCodeToEffect(code);
+  return {
+    effect: mapped.effect,
+    label: mapped.label,
+    weatherCode: code,
+    temperatureC: typeof current.temperature_2m === "number" ? Math.round(current.temperature_2m) : null,
+    isDay: current.is_day !== 0,
+    updatedAt: Date.now(),
+  };
+}

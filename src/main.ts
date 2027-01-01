@@ -1,6 +1,7 @@
 import "./styles.css";
 import { AmbientCanvas, getMoonPhase, getMoonPhaseLabel } from "./ambientCanvas";
 import { CHARACTER_META, UnifiedAvatarController } from "./avatarController";
+import { callGeminiDirect, fetchOpenMeteoDirect, generateInstantLocalReply } from "./directClient";
 import type {
   AppSettings,
   BackgroundThemeId,
@@ -118,8 +119,10 @@ declare global {
   }
 }
 
-const API_BASE =
-  window.location.hostname === "appassets.androidplatform.net" ? CLOUD_RUN_API_BASE : "";
+const IS_ANDROID_APK =
+  window.location.hostname === "appassets.androidplatform.net" ||
+  Boolean(window.AndroidWallpaperBridge);
+const API_BASE = IS_ANDROID_APK ? CLOUD_RUN_API_BASE : "";
 
 function parseQueryOverrides(): Partial<AppSettings> {
   const params = new URLSearchParams(window.location.search);
@@ -1047,17 +1050,21 @@ class LuminaApp {
     this.weatherFetching = true;
     this.renderSettingsBody();
     try {
-      const res = await fetch(`${API_BASE}/api/weather?lat=${lat}&lon=${lon}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      this.weatherState = {
-        effect: (data.effect || "cloudy") as ResolvedWeatherEffect,
-        temperatureC: typeof data.temperatureC === "number" ? data.temperatureC : null,
-        weatherCode: typeof data.weatherCode === "number" ? data.weatherCode : null,
-        isDay: data.isDay !== false,
-        label: typeof data.label === "string" ? data.label : "取得済み",
-        updatedAt: Date.now(),
-      };
+      if (IS_ANDROID_APK) {
+        this.weatherState = await fetchOpenMeteoDirect(lat, lon);
+      } else {
+        const res = await fetch(`${API_BASE}/api/weather?lat=${lat}&lon=${lon}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        this.weatherState = {
+          effect: (data.effect || "cloudy") as ResolvedWeatherEffect,
+          temperatureC: typeof data.temperatureC === "number" ? data.temperatureC : null,
+          weatherCode: typeof data.weatherCode === "number" ? data.weatherCode : null,
+          isDay: data.isDay !== false,
+          label: typeof data.label === "string" ? data.label : "取得済み",
+          updatedAt: Date.now(),
+        };
+      }
       this.applyTheme();
       this.applyWeatherVisuals();
     } catch {
@@ -1534,31 +1541,84 @@ class LuminaApp {
     this.avatar.setExpression("focused", 4000);
 
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (this.settings.geminiApiKey.trim()) {
-        headers["x-gemini-api-key"] = this.settings.geminiApiKey.trim();
+      const apiKey = this.settings.geminiApiKey.trim();
+      const clientHour = new Date().getHours();
+
+      let replyText = "うまく聞き取れなかったみたい、もう一回教えて！";
+      let expr: CompanionExpression = "happy";
+      let pose: CompanionPose = "none";
+      let isGemini = false;
+
+      if (IS_ANDROID_APK) {
+        // Direct mode for Android APK: zero Cloud Run hop / zero cold-start latency
+        if (!apiKey) {
+          const local = generateInstantLocalReply(charId, text, clientHour);
+          replyText = local.reply;
+          expr = local.expression;
+          pose = local.pose;
+        } else {
+          try {
+            const direct = await callGeminiDirect({
+              apiKey,
+              character: charId,
+              message: text,
+              previousInteractionId: this.interactionIds[charId],
+            });
+            if (direct) {
+              replyText = direct.reply;
+              expr = direct.expression;
+              pose = direct.pose;
+              isGemini = true;
+              if (direct.interactionId) {
+                this.interactionIds[charId] = direct.interactionId;
+              }
+            } else {
+              const local = generateInstantLocalReply(charId, text, clientHour);
+              replyText = local.reply;
+              expr = local.expression;
+              pose = local.pose;
+            }
+          } catch {
+            // Safety fallback to local instant reply if direct Gemini call fails
+            const local = generateInstantLocalReply(charId, text, clientHour);
+            replyText = local.reply;
+            expr = local.expression;
+            pose = local.pose;
+          }
+        }
+      } else if (!apiKey && !this.serverGeminiConfigured) {
+        // Web preview without API key: reply instantaneously on client without server hop
+        const local = generateInstantLocalReply(charId, text, clientHour);
+        replyText = local.reply;
+        expr = local.expression;
+        pose = local.pose;
+      } else {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (apiKey) {
+          headers["x-gemini-api-key"] = apiKey;
+        }
+
+        const res = await fetch(`${API_BASE}/api/chat`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            message: text,
+            character: charId,
+            previousInteractionId: this.interactionIds[charId],
+            clientHour,
+          }),
+        });
+
+        const data = await res.json();
+        replyText = typeof data.reply === "string" ? data.reply : replyText;
+        expr = (data.expression || "happy") as CompanionExpression;
+        pose = (data.pose || "none") as CompanionPose;
+        if (data.interactionId) {
+          this.interactionIds[charId] = data.interactionId;
+        }
+        isGemini = data.source === "gemini";
       }
 
-      const res = await fetch(`${API_BASE}/api/chat`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          message: text,
-          character: charId,
-          previousInteractionId: this.interactionIds[charId],
-          clientHour: new Date().getHours(),
-        }),
-      });
-
-      const data = await res.json();
-      const replyText = typeof data.reply === "string" ? data.reply : "うまく聞き取れなかったみたい、もう一回教えて！";
-      const expr = (data.expression || "happy") as CompanionExpression;
-      const pose = (data.pose || "none") as CompanionPose;
-      if (data.interactionId) {
-        this.interactionIds[charId] = data.interactionId;
-      }
-
-      const isGemini = data.source === "gemini";
       this.messages[charId].push({
         id: `a-${Date.now()}`,
         role: "assistant",
