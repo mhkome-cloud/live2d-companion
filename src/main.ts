@@ -356,6 +356,7 @@ class LuminaApp {
   private avatar!: UnifiedAvatarController;
   private ambient!: AmbientCanvas;
   private bubbleTimer: number | null = null;
+  private chatNoticeTimer: number | null = null;
   private lastTapTime = 0;
   private lastWakeTime = 0;
   private wakeCount = 0;
@@ -900,6 +901,7 @@ class LuminaApp {
 
   private updateAmbientComment(): void {
     if (!this.ambientCommentCardEl) return;
+    if (this.chatNoticeTimer !== null) return;
     if (!this.settings.ambientCommentEnabled) {
       this.ambientCommentCardEl.classList.add("hidden");
       return;
@@ -1493,6 +1495,26 @@ class LuminaApp {
     this.avatar.playPose("bye");
   }
 
+  private showChatInAmbientCard(text: string, isGemini: boolean, durationMs = 20000): void {
+    if (!this.ambientCommentCardEl) return;
+    if (this.chatNoticeTimer !== null) {
+      window.clearTimeout(this.chatNoticeTimer);
+      this.chatNoticeTimer = null;
+    }
+    const meta = CHARACTER_META[this.settings.character];
+    this.ambientCommentAuthorEl.textContent = meta.name;
+    this.ambientCommentTagEl.textContent = isGemini ? "✨ AIチャット" : "💬 チャット";
+    this.ambientCommentTextEl.textContent = text;
+    this.ambientCommentCardEl.classList.remove("hidden");
+    this.ambientCommentCardEl.classList.add("chat-reply");
+
+    this.chatNoticeTimer = window.setTimeout(() => {
+      this.chatNoticeTimer = null;
+      this.ambientCommentCardEl.classList.remove("chat-reply");
+      this.updateAmbientComment();
+    }, durationMs);
+  }
+
   private async sendChatMessage(rawText: string): Promise<void> {
     const text = rawText.trim();
     if (!text || this.isSending) return;
@@ -1536,11 +1558,12 @@ class LuminaApp {
         this.interactionIds[charId] = data.interactionId;
       }
 
+      const isGemini = data.source === "gemini";
       this.messages[charId].push({
         id: `a-${Date.now()}`,
         role: "assistant",
         text: replyText,
-        source: data.source === "gemini" ? "gemini" : "local",
+        source: isGemini ? "gemini" : "local",
         timestamp: formatTimeNow(),
       });
       this.renderChatMessages();
@@ -1549,7 +1572,7 @@ class LuminaApp {
       if (pose !== "none") {
         this.avatar.playPose(pose);
       }
-      this.showBubble(replyText, 4800);
+      this.showChatInAmbientCard(replyText, isGemini);
     } catch {
       const fallback = "通信がちょっと不安定みたい。また話しかけてね！";
       this.messages[charId].push({
@@ -1561,7 +1584,7 @@ class LuminaApp {
       });
       this.renderChatMessages();
       this.avatar.setExpression("miss", 2200);
-      this.showBubble(fallback, 3600);
+      this.showChatInAmbientCard(fallback, false, 8000);
     } finally {
       this.isSending = false;
       this.chatSendBtn.disabled = false;

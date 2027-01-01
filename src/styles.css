@@ -326,14 +326,21 @@ body,
 }
 
 .ambient-comment-card.hidden,
-.wallpaper-shell.chat-open .ambient-comment-card,
+.wallpaper-shell.chat-open .ambient-comment-card:not(.chat-reply),
 .wallpaper-shell.settings-open .ambient-comment-card {
   opacity: 0;
   transform: translate(-50%, -6px);
   pointer-events: none;
 }
 
-/* Hide ambient card momentarily while an active tap/chat speech bubble is visible */
+.wallpaper-shell.chat-open .ambient-comment-card.chat-reply {
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  z-index: 25;
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
+/* Hide ambient card momentarily while an active tap speech bubble is visible */
 .wallpaper-shell.bubble-active .ambient-comment-card {
   opacity: 0;
   transform: translate(-50%, -6px);

@@ -423,6 +423,9 @@ app.post("/api/chat", async (req, res) => {
       model: "gemini-helium",
       system_instruction: profile.systemPrompt,
       input: userMessage,
+      generation_config: {
+        thinking_level: "low",
+      },
     };
     if (typeof previousInteractionId === "string" && previousInteractionId.trim()) {
       params.previous_interaction_id = previousInteractionId.trim();
