@@ -396,6 +396,53 @@ function parseModelJson(
   }
 }
 
+export function formatGeminiErrorReason(
+  err: unknown,
+  httpStatus?: number,
+  rawBody?: string
+): string {
+  let apiMessage = "";
+  let apiStatus = "";
+  if (rawBody) {
+    try {
+      const parsed = JSON.parse(rawBody) as { error?: { message?: string; status?: string } };
+      apiMessage = parsed?.error?.message?.trim() ?? "";
+      apiStatus = parsed?.error?.status?.trim() ?? "";
+    } catch {
+      apiMessage = rawBody.slice(0, 120).trim();
+    }
+  }
+  const errMsg = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const combined = `${apiStatus} ${apiMessage} ${errMsg}`.toLowerCase();
+
+  const shortDetail = apiMessage
+    ? apiMessage.replace(/\s+/g, " ").slice(0, 90)
+    : errMsg.replace(/\s+/g, " ").slice(0, 90);
+
+  if (httpStatus === 400 && (combined.includes("api key") || combined.includes("api_key"))) {
+    return `APIキーが無効です (HTTP 400)`;
+  }
+  if (httpStatus === 401 || httpStatus === 403) {
+    return `APIキーの認証/権限エラー (HTTP ${httpStatus})${shortDetail ? `: ${shortDetail}` : ""}`;
+  }
+  if (httpStatus === 404) {
+    return `モデルまたはAPIが見つかりません (HTTP 404)${shortDetail ? `: ${shortDetail}` : ""}`;
+  }
+  if (httpStatus === 429 || combined.includes("quota") || combined.includes("rate limit") || combined.includes("resource_exhausted")) {
+    return `無料枠・リクエスト上限に到達 (HTTP ${httpStatus ?? 429}) — 少し待ってから再試行してください`;
+  }
+  if (httpStatus && httpStatus >= 500) {
+    return `Geminiサーバー側の一時エラー (HTTP ${httpStatus})`;
+  }
+  if (httpStatus) {
+    return `APIエラー (HTTP ${httpStatus})${shortDetail ? `: ${shortDetail}` : ""}`;
+  }
+  if (combined.includes("failed to fetch") || combined.includes("network") || combined.includes("abort")) {
+    return `ネットワーク接続エラー（電波・オフラインを確認してください）`;
+  }
+  return shortDetail || "不明なエラーが発生しました";
+}
+
 /**
  * Calls Google Gemini Interactions API directly from the Android APK (zero Cloud Run hop / zero cold start).
  */
@@ -427,19 +474,58 @@ export async function callGeminiDirect(opts: {
   });
 
   if (!res.ok) {
-    throw new Error(`Gemini Direct HTTP ${res.status}`);
+    const rawBody = await res.text().catch(() => "");
+    throw new Error(formatGeminiErrorReason(null, res.status, rawBody));
   }
 
   const data = (await res.json()) as Record<string, unknown>;
   const rawText = extractTextFromInteractionResponse(data);
   const parsed = parseModelJson(rawText, opts.character);
-  if (!parsed) return null;
+  if (!parsed) {
+    throw new Error(
+      rawText
+        ? `応答の解析に失敗しました (${rawText.slice(0, 40)})`
+        : "Geminiから空の応答が返りました"
+    );
+  }
 
   return {
     ...parsed,
     source: "gemini",
     interactionId: typeof data.id === "string" ? data.id : null,
   };
+}
+
+export async function testGeminiApiKeyDirect(apiKey: string): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        model: "gemini-helium",
+        input: "OKとだけ返答してください。",
+        store: false,
+        generation_config: {
+          thinking_level: "low",
+        },
+      }),
+    });
+    if (!res.ok) {
+      const rawBody = await res.text().catch(() => "");
+      return { ok: false, detail: formatGeminiErrorReason(null, res.status, rawBody) };
+    }
+    const data = (await res.json()) as Record<string, unknown>;
+    const text = extractTextFromInteractionResponse(data);
+    return {
+      ok: true,
+      detail: text ? `接続OK (gemini-helium)` : "接続OK（応答テキストが空）",
+    };
+  } catch (err) {
+    return { ok: false, detail: formatGeminiErrorReason(err) };
+  }
 }
 
 export interface AmbientContext {
@@ -532,13 +618,20 @@ export async function callGeminiAmbientDirect(opts: {
   });
 
   if (!res.ok) {
-    throw new Error(`Gemini Ambient HTTP ${res.status}`);
+    const rawBody = await res.text().catch(() => "");
+    throw new Error(formatGeminiErrorReason(null, res.status, rawBody));
   }
 
   const data = (await res.json()) as Record<string, unknown>;
   const rawText = extractTextFromInteractionResponse(data);
   const parsed = parseModelJson(rawText, opts.character);
-  if (!parsed) return null;
+  if (!parsed) {
+    throw new Error(
+      rawText
+        ? `応答の解析に失敗しました (${rawText.slice(0, 40)})`
+        : "Geminiから空の応答が返りました"
+    );
+  }
 
   return {
     ...parsed,

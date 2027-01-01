@@ -495,14 +495,22 @@ app.post("/api/chat", async (req, res) => {
     }
 
     const fallback = generateLocalReply(charKey, userMessage, clientHour);
-    return res.json({ ...fallback, source: "local", interactionId: null });
+    return res.json({
+      ...fallback,
+      source: "local",
+      fallbackReason: "parse_error",
+      errorDetail: "Gemini応答の解析に失敗しました",
+      interactionId: null,
+    });
   } catch (err) {
-    console.warn("Gemini API fallback triggered:", err?.message || err);
+    const msg = String(err?.message || err || "API error").replace(/\s+/g, " ").slice(0, 120);
+    console.warn("Gemini API fallback triggered:", msg);
     const fallback = generateLocalReply(charKey, userMessage, clientHour);
     return res.json({
       ...fallback,
       source: "local",
       fallbackReason: "api_error",
+      errorDetail: msg,
       interactionId: null,
     });
   }
@@ -539,10 +547,11 @@ app.post("/api/ambient", async (req, res) => {
     if (parsed) {
       return res.json({ ...parsed, source: "gemini" });
     }
-    return res.json({ source: "local", reply: null });
+    return res.json({ source: "local", reply: null, errorDetail: "Gemini応答の解析に失敗しました" });
   } catch (err) {
-    console.warn("Gemini ambient fallback:", err?.message || err);
-    return res.json({ source: "local", reply: null });
+    const msg = String(err?.message || err || "API error").replace(/\s+/g, " ").slice(0, 120);
+    console.warn("Gemini ambient fallback:", msg);
+    return res.json({ source: "local", reply: null, errorDetail: msg });
   }
 });
 

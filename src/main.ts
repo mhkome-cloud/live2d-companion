@@ -7,8 +7,10 @@ import {
   callGeminiDirect,
   fetchNearbyCafesAndBakeries,
   fetchOpenMeteoDirect,
+  formatGeminiErrorReason,
   generateInstantLocalReply,
   getWbgtLevelLabel,
+  testGeminiApiKeyDirect,
   type AmbientContext,
 } from "./directClient";
 import type {
@@ -461,8 +463,16 @@ class LuminaApp {
   private dragStartY = 0;
   private dragOrigOffsetX = 0;
   private dragOrigOffsetY = 0;
+  private aiTesting = false;
+  private lastAiStatus: {
+    ok: boolean;
+    source: "chat" | "ambient" | "test";
+    message: string;
+    time: string;
+  } | null = null;
 
   public async init(): Promise<void> {
+    this.restoreAiStatus();
     this.renderShell();
     this.ambient = new AmbientCanvas(
       this.shell.querySelector(".ambient-canvas") as HTMLCanvasElement,
@@ -1585,11 +1595,16 @@ class LuminaApp {
               expression: (data.expression || "happy") as CompanionExpression,
               pose: (data.pose || "none") as CompanionPose,
             };
+          } else if (typeof data.errorDetail === "string" && data.errorDetail) {
+            this.recordAiStatus(false, "ambient", data.errorDetail);
           }
+        } else {
+          this.recordAiStatus(false, "ambient", `サーバーエラー (HTTP ${res.status})`);
         }
       }
 
       if (result && charId === this.settings.character) {
+        this.recordAiStatus(true, "ambient", "AIひとこと取得OK");
         this.avatar.setExpression(result.expression, 3200);
         if (result.pose !== "none") {
           this.avatar.playPose(result.pose);
@@ -1613,10 +1628,92 @@ class LuminaApp {
           );
         }
       }
-    } catch {
-      // Keep local fallback silently
+    } catch (err) {
+      this.recordAiStatus(false, "ambient", formatGeminiErrorReason(err));
     } finally {
       this.aiAmbientInFlight = false;
+    }
+  }
+
+  private restoreAiStatus(): void {
+    try {
+      const raw = localStorage.getItem("lumina_ai_status_v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        source?: "chat" | "ambient" | "test";
+        message?: string;
+        time?: string;
+      };
+      if (typeof parsed.ok === "boolean" && typeof parsed.message === "string" && typeof parsed.time === "string") {
+        this.lastAiStatus = {
+          ok: parsed.ok,
+          source: parsed.source === "ambient" || parsed.source === "test" ? parsed.source : "chat",
+          message: parsed.message,
+          time: parsed.time,
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private recordAiStatus(ok: boolean, source: "chat" | "ambient" | "test", message: string): void {
+    this.lastAiStatus = {
+      ok,
+      source,
+      message,
+      time: formatTimeNow(),
+    };
+    try {
+      localStorage.setItem("lumina_ai_status_v1", JSON.stringify(this.lastAiStatus));
+    } catch {
+      // ignore storage errors
+    }
+    if (this.settingsOpen && this.activeSettingsTab === "system") {
+      this.renderSettingsBody();
+    }
+  }
+
+  private async runAiConnectionTest(): Promise<void> {
+    if (this.aiTesting) return;
+    const input = this.settingsBodyEl.querySelector<HTMLInputElement>(".api-key-input");
+    const apiKey = (input ? input.value : this.settings.geminiApiKey).trim();
+    if (!apiKey && !this.serverGeminiConfigured) {
+      this.recordAiStatus(false, "test", "APIキーが未入力です");
+      return;
+    }
+    if (input && apiKey !== this.settings.geminiApiKey) {
+      this.settings.geminiApiKey = apiKey;
+      saveSettings(this.settings);
+      this.updateChatModeBadge();
+    }
+    this.aiTesting = true;
+    this.renderSettingsBody();
+    try {
+      if (IS_ANDROID_APK || apiKey) {
+        const res = await testGeminiApiKeyDirect(apiKey);
+        this.recordAiStatus(res.ok, "test", res.detail);
+      } else {
+        const res = await fetch(`${API_BASE}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: "こんにちは", character: this.settings.character }),
+        });
+        const data = await res.json();
+        if (data.source === "gemini") {
+          this.recordAiStatus(true, "test", "接続OK (サーバー経由 Gemini)");
+        } else {
+          this.recordAiStatus(false, "test", data.errorDetail || "Geminiからの応答に失敗しました");
+        }
+      }
+    } catch (err) {
+      this.recordAiStatus(false, "test", formatGeminiErrorReason(err));
+    } finally {
+      this.aiTesting = false;
+      if (this.settingsOpen && this.activeSettingsTab === "system") {
+        this.renderSettingsBody();
+      }
     }
   }
 
@@ -2078,6 +2175,22 @@ class LuminaApp {
       return;
     }
 
+    const aiStatusSourceLabel =
+      this.lastAiStatus?.source === "chat"
+        ? "チャット"
+        : this.lastAiStatus?.source === "ambient"
+          ? "AIひとこと"
+          : "接続テスト";
+    const aiStatusHtml = this.aiTesting
+      ? `<div class="ai-status-box ok">🔄 Gemini API に接続テスト中...</div>`
+      : this.lastAiStatus
+        ? `<div class="ai-status-box ${this.lastAiStatus.ok ? "ok" : "err"}">
+            <strong>${this.lastAiStatus.ok ? "✅ 接続OK" : "⚠️ エラーによりローカル会話へ切替"}</strong>
+            （${escapeHtml(this.lastAiStatus.time)} / ${aiStatusSourceLabel}）<br/>
+            ${escapeHtml(this.lastAiStatus.message)}
+          </div>`
+        : "";
+
     this.settingsBodyEl.innerHTML = `
       <div class="setting-section">
         <h3>AI会話設定（Gemini API）</h3>
@@ -2090,9 +2203,15 @@ class LuminaApp {
           />
           <button type="button" class="small-btn" data-action="save-api-key">保存</button>
         </div>
-        <p class="helper-note">
-          現在の状態: <strong>${aiReady ? "AI会話 (Gemini) 有効" : "ローカル会話モード（APIキー不要）"}</strong>
-        </p>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px;">
+          <p class="helper-note" style="margin:0;">
+            状態: <strong>${aiReady ? "AI会話 (Gemini) 有効" : "ローカル会話モード"}</strong>
+          </p>
+          <button type="button" class="small-btn" data-action="test-api-key" ${this.aiTesting ? "disabled" : ""}>
+            ${this.aiTesting ? "テスト中..." : "🔌 接続テスト"}
+          </button>
+        </div>
+        ${aiStatusHtml}
       </div>
 
       <div class="setting-section">
@@ -2310,16 +2429,19 @@ class LuminaApp {
               expr = direct.expression;
               pose = direct.pose;
               isGemini = true;
+              this.recordAiStatus(true, "chat", "Gemini返答OK");
               if (direct.interactionId) {
                 this.interactionIds[charId] = direct.interactionId;
               }
             } else {
+              this.recordAiStatus(false, "chat", "Geminiの応答が空でした");
               const local = generateInstantLocalReply(charId, text, clientHour);
               replyText = local.reply;
               expr = local.expression;
               pose = local.pose;
             }
-          } catch {
+          } catch (err) {
+            this.recordAiStatus(false, "chat", formatGeminiErrorReason(err));
             // Safety fallback to local instant reply if direct Gemini call fails
             const local = generateInstantLocalReply(charId, text, clientHour);
             replyText = local.reply;
@@ -2358,6 +2480,13 @@ class LuminaApp {
           this.interactionIds[charId] = data.interactionId;
         }
         isGemini = data.source === "gemini";
+        if (isGemini) {
+          this.recordAiStatus(true, "chat", "Gemini返答OK");
+        } else if (typeof data.errorDetail === "string" && data.errorDetail) {
+          this.recordAiStatus(false, "chat", data.errorDetail);
+        } else if (!res.ok) {
+          this.recordAiStatus(false, "chat", `サーバーエラー (HTTP ${res.status})`);
+        }
       }
 
       this.messages[charId].push({
@@ -2586,6 +2715,14 @@ class LuminaApp {
         if (input) {
           this.settings.geminiApiKey = input.value.trim();
           saveSettings(this.settings);
+          if (!this.settings.geminiApiKey) {
+            this.lastAiStatus = null;
+            try {
+              localStorage.removeItem("lumina_ai_status_v1");
+            } catch {
+              // ignore
+            }
+          }
           this.updateChatModeBadge();
           this.renderSettingsBody();
           this.showTransientAmbientNotice(
@@ -2599,6 +2736,8 @@ class LuminaApp {
             void this.requestAiAmbientComment("ambient", true);
           }
         }
+      } else if (action === "test-api-key") {
+        void this.runAiConnectionTest();
       }
     });
 
