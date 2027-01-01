@@ -49,6 +49,7 @@ interface GlassDrop {
   /** Smooth 0..1 morph from resting bead to gently sliding drop */
   slideMorph: number;
   alpha: number;
+  targetAlpha: number;
   wobblePhase: number;
   /** Per-drop unique organic shape variations */
   skewX: number;
@@ -697,9 +698,14 @@ export class AmbientCanvas {
     };
   }
 
-  private createGlassDrop(randomY = true, intensity: "light" | "normal" | "heavy" = "normal"): GlassDrop {
+  private createGlassDrop(
+    randomY = true,
+    intensity: "light" | "normal" | "heavy" = "normal",
+    fadeIn = false
+  ): GlassDrop {
     const bigChance = intensity === "heavy" ? 0.4 : intensity === "light" ? 0.14 : 0.28;
     const isBig = Math.random() < bigChance;
+    const targetAlpha = isBig ? 0.78 + Math.random() * 0.18 : 0.5 + Math.random() * 0.28;
     return {
       x: Math.random() * this.width,
       y: randomY ? Math.random() * this.height : -12 - Math.random() * 40,
@@ -719,7 +725,8 @@ export class AmbientCanvas {
         : 999,
       isSliding: false,
       slideMorph: 0,
-      alpha: isBig ? 0.78 + Math.random() * 0.18 : 0.5 + Math.random() * 0.28,
+      alpha: fadeIn ? 0.02 : targetAlpha,
+      targetAlpha,
       wobblePhase: Math.random() * Math.PI * 2,
       skewX: (Math.random() - 0.5) * 0.26,
       topFullness: 0.78 + Math.random() * 0.28,
@@ -1262,21 +1269,28 @@ export class AmbientCanvas {
         ? avatarCanvas.getBoundingClientRect()
         : null;
 
-    // 2. Outer-glass raindrops with smooth mild morph, convex-lens refraction, & optional chromatic rim
+    // 2a. Physics update for all glass raindrops (mass-proportional gravity & smooth morph)
     for (const d of this.glassDrops) {
+      if (d.alpha < d.targetAlpha) {
+        d.alpha = Math.min(d.targetAlpha, d.alpha + dt * 1.4);
+      }
+
       d.slideTimer -= dt;
       if (d.slideTimer <= 0 && !d.isSliding && d.r >= 4.0) {
         d.isSliding = true;
-        d.vy = (isHeavy ? 12 : 8) + Math.random() * 10; // start gently!
+        d.vy = (isHeavy ? 12 : 8) + Math.random() * 10;
       }
 
-      // Smoothly ease slideMorph 0 -> 1 so shape transitions seamlessly with zero snap
-      const targetMorph = d.isSliding ? Math.min(1, d.vy / 75) : 0;
+      const targetMorph = d.isSliding ? Math.min(1, d.vy / 85) : 0;
       d.slideMorph += (targetMorph - d.slideMorph) * Math.min(1, dt * 3.0);
 
       if (d.isSliding) {
-        const slipPulse = 0.72 + 0.42 * (0.5 + 0.5 * Math.sin(t * 3.6 + d.wobblePhase));
-        d.vy = Math.min(isHeavy ? 135 : 88, d.vy + (isHeavy ? 26 : 15) * dt);
+        const slipPulse = 0.74 + 0.4 * (0.5 + 0.5 * Math.sin(t * 3.6 + d.wobblePhase));
+        // Heavier/merged drops accelerate faster and reach higher terminal speed!
+        const massFactor = Math.max(0, d.r - 4.0);
+        const maxVy = (isHeavy ? 125 : 86) + massFactor * 18;
+        const accel = (isHeavy ? 24 : 15) + massFactor * 5.2;
+        d.vy = Math.min(maxVy, d.vy + accel * dt);
         d.y += d.vy * slipPulse * dt;
         d.x += Math.sin(d.y * 0.045 + d.wobblePhase) * 6.5 * dt;
 
@@ -1285,10 +1299,54 @@ export class AmbientCanvas {
         }
 
         if (d.y > this.height + 28) {
-          Object.assign(d, this.createGlassDrop(false, intensity));
-          continue;
+          Object.assign(d, this.createGlassDrop(false, intensity, true));
         }
       }
+    }
+
+    // 2b. Area-conserving raindrop coalescence: overlapping drops merge, grow, and roll faster!
+    const drops = this.glassDrops;
+    for (let i = 0; i < drops.length; i++) {
+      const a = drops[i];
+      if (a.alpha < 0.2 || a.y < 0 || a.y > this.height) continue;
+      for (let j = i + 1; j < drops.length; j++) {
+        const b = drops[j];
+        if (b.alpha < 0.2 || b.y < 0 || b.y > this.height) continue;
+        // At least one drop should be moving or newly overlapping
+        if (!a.isSliding && !b.isSliding) continue;
+
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const touchDist = (a.r + b.r) * 0.92;
+        if (dx * dx + dy * dy < touchDist * touchDist) {
+          // Larger (or sliding) drop absorbs the other
+          const aWins = a.r >= b.r;
+          const keeper = aWins ? a : b;
+          const victim = aWins ? b : a;
+
+          const areaK = keeper.r * keeper.r;
+          const areaV = victim.r * victim.r;
+          const totalArea = areaK + areaV;
+
+          keeper.x = (keeper.x * areaK + victim.x * areaV) / totalArea;
+          keeper.y = (keeper.y * areaK + victim.y * areaV) / totalArea;
+          keeper.r = Math.min(13.8, Math.sqrt(totalArea));
+          keeper.targetAlpha = Math.min(0.96, Math.max(keeper.targetAlpha, victim.targetAlpha) + 0.05);
+          keeper.alpha = Math.max(keeper.alpha, keeper.targetAlpha);
+
+          // Combined mass breaks surface tension and surges downward faster!
+          keeper.isSliding = true;
+          keeper.vy = Math.max(keeper.vy, victim.vy) + 18 + victim.r * 4.2;
+
+          // Respawn absorbed drop cleanly as a fresh landing drop elsewhere on the window
+          Object.assign(victim, this.createGlassDrop(true, intensity, true));
+        }
+      }
+    }
+
+    // 2c. Render outer-glass raindrops with convex-lens refraction & optional chromatic rim
+    for (const d of this.glassDrops) {
+      if (d.y > this.height + 24 || d.y < -28) continue;
 
       for (const tb of d.trail) {
         ctx.fillStyle = `rgba(190, 214, 240, ${(d.alpha * 0.28).toFixed(3)})`;
