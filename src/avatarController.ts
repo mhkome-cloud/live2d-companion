@@ -87,9 +87,13 @@ export const CHARACTER_META: Record<
     doubleTapLine: "ぱちぱちっ✨ 目が合っちゃったね！",
     actions: [
       { id: "blink", label: "瞬き", icon: "👁️", bubbleText: "ぱちぱちっ…すっきり！" },
-      { id: "ganbatte", label: "応援", icon: "✨", bubbleText: "じーっと応援してるよ！" },
-      { id: "advice", label: "集中", icon: "🎯", bubbleText: "ぐっと集中モード…" },
-      { id: "bye", label: "にっこり", icon: "😊", bubbleText: "ふふっ、うれしいな。" },
+      { id: "wink", label: "ウィンク", icon: "😉", bubbleText: "ぱちっ☆ ウィンク上手でしょ？" },
+      { id: "sparkle", label: "キラキラ", icon: "✨", bubbleText: "瞳がキラキラしてるよ〜✨" },
+      { id: "shy", label: "照れ", icon: "😳", bubbleText: "あんまりじっと見ないでよぉ…" },
+      { id: "sleepy", label: "うとうと", icon: "😪", bubbleText: "まぶたが重くなってきた…" },
+      { id: "dizzy", label: "グルグル", icon: "😵", bubbleText: "うわぁ〜目が回っちゃった〜！" },
+      { id: "look_around", label: "キョロキョロ", icon: "👀", bubbleText: "きょろきょろ…何か面白いことあるかな？" },
+      { id: "ganbatte", label: "応援", icon: "🌟", bubbleText: "じーっと応援してるよ！" },
     ],
   },
 };
@@ -149,12 +153,14 @@ export class UnifiedAvatarController {
         strokeColor: config.eyeStrokeColor,
       });
       this.eye.setScreenState("title");
+      this.eye.setWeather(this.currentWeather);
     }
   }
 
   public setWeather(weather: ResolvedWeatherEffect): void {
     this.currentWeather = weather;
     this.female?.setWeather(weather);
+    this.eye?.setWeather(weather);
   }
 
   public setCropMode(mode: CropMode): void {
@@ -291,6 +297,27 @@ export class UnifiedAvatarController {
         case "blink":
           this.eye.triggerBlink(true);
           break;
+        case "wink":
+          this.eye.playWink(Math.random() < 0.5 ? "left" : "right");
+          break;
+        case "sparkle":
+          this.eye.playSparkle();
+          break;
+        case "shy":
+          this.eye.playShy();
+          break;
+        case "sleepy":
+          this.eye.playSleepy();
+          break;
+        case "dizzy":
+          this.eye.playDizzy();
+          break;
+        case "tickle":
+          this.eye.playTickle();
+          break;
+        case "look_around":
+          this.eye.playLookAround();
+          break;
         case "ganbatte":
           this.eye.setExpression("cheer", 2400);
           this.eye.onWordComplete();
@@ -319,8 +346,7 @@ export class UnifiedAvatarController {
       } else if (id === "male") {
         this.playPose("advice");
       } else {
-        this.eye?.setExpression("happy", 2200);
-        this.eye?.triggerBlink(true);
+        this.eye?.playSparkle();
       }
       return meta.doubleTapLine;
     }
@@ -376,6 +402,24 @@ export class UnifiedAvatarController {
         this.male.setExpression("surprised", 1500);
       }
     } else if (this.eye) {
+      if (typeof clientX === "number" && typeof clientY === "number") {
+        const pose = this.eye.onTapPoint(clientX, clientY);
+        switch (pose) {
+          case "wink_left":
+          case "wink_right":
+            return "ぱちっ☆ ウィンクできたよ！";
+          case "sparkle":
+            return "わぁっ✨ きみを見たら瞳がキラキラしたよ！";
+          case "tickle":
+            return "くすぐったいよ〜！ぱちぱちっ！";
+          case "shy":
+            return "えへへ…そんなに見つめられると照れるな…";
+          case "dizzy":
+            return "うわわ〜！目が回っちゃうよ〜！";
+          default:
+            break;
+        }
+      }
       const mod = this.tapCount % 3;
       if (mod === 0) {
         this.eye.setExpression("happy", 2000);

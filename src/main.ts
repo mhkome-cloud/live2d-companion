@@ -14,6 +14,7 @@ import type {
   BackgroundThemeId,
   BustFrameStyle,
   CharacterId,
+  CharacterLayout,
   ChatMessage,
   ClockStyle,
   CompanionExpression,
@@ -30,14 +31,25 @@ import type {
 
 const STORAGE_KEY = "lumina_live2d_settings_v2";
 
+const DEFAULT_CHARACTER_LAYOUTS: Record<CharacterId, CharacterLayout> = {
+  female: { scale: 0.9, offsetX: 0, offsetY: -125, cropMode: "bust", flipX: false },
+  male: { scale: 0.9, offsetX: 0, offsetY: -125, cropMode: "bust", flipX: false },
+  eye: { scale: 0.85, offsetX: 0, offsetY: -125, cropMode: "bust", flipX: false },
+};
+
 const DEFAULT_SETTINGS: AppSettings = {
   character: "female",
   cropMode: "bust",
-  bustFrame: "brooch",
+  bustFrame: "curve",
   flipX: false,
   scale: 0.9,
   offsetX: 0,
   offsetY: -125,
+  characterLayouts: {
+    female: { ...DEFAULT_CHARACTER_LAYOUTS.female },
+    male: { ...DEFAULT_CHARACTER_LAYOUTS.male },
+    eye: { ...DEFAULT_CHARACTER_LAYOUTS.eye },
+  },
   trackPointer: true,
   eyeAutoGaze: false,
   wakeReactionEnabled: true,
@@ -162,6 +174,11 @@ function parseQueryOverrides(): Partial<AppSettings> {
 function loadSettings(): AppSettings {
   let base: AppSettings = {
     ...DEFAULT_SETTINGS,
+    characterLayouts: {
+      female: { ...DEFAULT_CHARACTER_LAYOUTS.female },
+      male: { ...DEFAULT_CHARACTER_LAYOUTS.male },
+      eye: { ...DEFAULT_CHARACTER_LAYOUTS.eye },
+    },
     wakePoses: {
       female: [...DEFAULT_SETTINGS.wakePoses.female],
       male: [...DEFAULT_SETTINGS.wakePoses.male],
@@ -173,9 +190,38 @@ function loadSettings(): AppSettings {
     const raw = androidRaw || localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      const activeChar: CharacterId =
+        parsed.character === "female" || parsed.character === "male" || parsed.character === "eye"
+          ? parsed.character
+          : base.character;
+
+      const layouts: Record<CharacterId, CharacterLayout> = {
+        female: { ...DEFAULT_CHARACTER_LAYOUTS.female, ...(parsed.characterLayouts?.female ?? {}) },
+        male: { ...DEFAULT_CHARACTER_LAYOUTS.male, ...(parsed.characterLayouts?.male ?? {}) },
+        eye: { ...DEFAULT_CHARACTER_LAYOUTS.eye, ...(parsed.characterLayouts?.eye ?? {}) },
+      };
+
+      // Backward compatibility: if upgrading from a save without characterLayouts, seed active character
+      if (!parsed.characterLayouts) {
+        layouts[activeChar] = {
+          scale: typeof parsed.scale === "number" ? parsed.scale : layouts[activeChar].scale,
+          offsetX: typeof parsed.offsetX === "number" ? parsed.offsetX : layouts[activeChar].offsetX,
+          offsetY: typeof parsed.offsetY === "number" ? parsed.offsetY : layouts[activeChar].offsetY,
+          cropMode: parsed.cropMode === "full" || parsed.cropMode === "bust" ? parsed.cropMode : layouts[activeChar].cropMode,
+          flipX: typeof parsed.flipX === "boolean" ? parsed.flipX : layouts[activeChar].flipX,
+        };
+      }
+
+      const activeLayout = layouts[activeChar];
       base = {
         ...base,
         ...parsed,
+        scale: activeLayout.scale,
+        offsetX: activeLayout.offsetX,
+        offsetY: activeLayout.offsetY,
+        cropMode: activeLayout.cropMode,
+        flipX: activeLayout.flipX,
+        characterLayouts: layouts,
         wakePoses: {
           female: Array.isArray(parsed.wakePoses?.female)
             ? parsed.wakePoses.female
@@ -1521,6 +1567,9 @@ class LuminaApp {
 
       <div class="setting-section">
         <h3>ロック画面の配置（指紋認証を避ける）</h3>
+        <div class="hint-text" style="margin-top:-2px; margin-bottom:8px;">
+          ※ 位置・サイズ・表示範囲はキャラクターごとに自動で記憶されます。
+        </div>
         <div class="preset-row">
           ${Object.entries(LAYOUT_PRESETS)
             .map(
@@ -1734,15 +1783,40 @@ class LuminaApp {
     }
   }
 
+  private syncCurrentCharacterLayout(): void {
+    const id = this.settings.character;
+    if (!this.settings.characterLayouts) {
+      this.settings.characterLayouts = {
+        female: { ...DEFAULT_CHARACTER_LAYOUTS.female },
+        male: { ...DEFAULT_CHARACTER_LAYOUTS.male },
+        eye: { ...DEFAULT_CHARACTER_LAYOUTS.eye },
+      };
+    }
+    this.settings.characterLayouts[id] = {
+      scale: this.settings.scale,
+      offsetX: this.settings.offsetX,
+      offsetY: this.settings.offsetY,
+      cropMode: this.settings.cropMode,
+      flipX: this.settings.flipX,
+    };
+  }
+
   private switchCharacter(next: CharacterId): void {
     if (this.settings.character === next) return;
+    this.syncCurrentCharacterLayout();
     this.settings.character = next;
+    const saved = this.settings.characterLayouts?.[next] ?? DEFAULT_CHARACTER_LAYOUTS[next];
+    this.settings.scale = saved.scale;
+    this.settings.offsetX = saved.offsetX;
+    this.settings.offsetY = saved.offsetY;
+    this.settings.cropMode = saved.cropMode;
+    this.settings.flipX = saved.flipX;
     saveSettings(this.settings);
     this.mountCurrentAvatar();
     this.renderActionStrip();
     this.renderSettingsBody();
     this.renderChatMessages();
-    this.showBubble(CHARACTER_META[next].greeting, 3600);
+    this.updateAmbientComment();
     this.avatar.playPose("bye");
   }
 
@@ -2071,6 +2145,7 @@ class LuminaApp {
           this.settings.offsetX = preset.offsetX;
           this.settings.offsetY = preset.offsetY;
           this.settings.cropMode = preset.cropMode;
+          this.syncCurrentCharacterLayout();
           saveSettings(this.settings);
           this.avatar.setCropMode(preset.cropMode);
           this.applyStageTransform();
@@ -2106,6 +2181,7 @@ class LuminaApp {
       const cropBtn = target.closest<HTMLElement>("[data-crop]");
       if (cropBtn?.dataset.crop) {
         this.settings.cropMode = cropBtn.dataset.crop as CropMode;
+        this.syncCurrentCharacterLayout();
         saveSettings(this.settings);
         this.avatar.setCropMode(this.settings.cropMode);
         this.applyBustFrame();
@@ -2146,18 +2222,21 @@ class LuminaApp {
         const label = this.settingsBodyEl.querySelector(".val-scale");
         if (label) label.textContent = `${Math.round(this.settings.scale * 100)}%`;
         this.applyStageTransform();
+        this.syncCurrentCharacterLayout();
         saveSettings(this.settings);
       } else if (input.dataset.range === "offsetY") {
         this.settings.offsetY = Number(input.value);
         const label = this.settingsBodyEl.querySelector(".val-offset-y");
         if (label) label.textContent = `${this.settings.offsetY}px`;
         this.applyStageTransform();
+        this.syncCurrentCharacterLayout();
         saveSettings(this.settings);
       } else if (input.dataset.range === "offsetX") {
         this.settings.offsetX = Number(input.value);
         const label = this.settingsBodyEl.querySelector(".val-offset-x");
         if (label) label.textContent = `${this.settings.offsetX}px`;
         this.applyStageTransform();
+        this.syncCurrentCharacterLayout();
         saveSettings(this.settings);
       }
     });
@@ -2200,6 +2279,7 @@ class LuminaApp {
       } else if (key === "flipX") {
         this.settings.flipX = input.checked;
         this.avatar.setFlipX(input.checked);
+        this.syncCurrentCharacterLayout();
       } else if (key === "particlesEnabled") {
         this.settings.particlesEnabled = input.checked;
         this.ambient.setEnabled(input.checked);

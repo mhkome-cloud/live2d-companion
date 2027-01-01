@@ -86,7 +86,18 @@ export type CompanionPose =
   | "head_pat"
   | "tickle"
   | "poke_surprised"
-  | "bow";
+  | "bow"
+  | "sparkle"
+  | "dizzy"
+  | "look_around";
+
+export interface CharacterLayout {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  cropMode: CropMode;
+  flipX: boolean;
+}
 
 export interface AppSettings {
   character: CharacterId;
@@ -96,6 +107,7 @@ export interface AppSettings {
   scale: number;
   offsetX: number;
   offsetY: number;
+  characterLayouts: Record<CharacterId, CharacterLayout>;
   trackPointer: boolean;
   eyeAutoGaze: boolean;
   wakeReactionEnabled: boolean;

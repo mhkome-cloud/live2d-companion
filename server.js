@@ -51,6 +51,9 @@ const VALID_POSES = new Set([
   "tickle",
   "poke_surprised",
   "bow",
+  "sparkle",
+  "dizzy",
+  "look_around",
 ]);
 
 const CHARACTER_PROFILES = {
@@ -73,7 +76,7 @@ const CHARACTER_PROFILES = {
     systemPrompt: `あなたはスマホの画面からじっとこちらを見つめる不思議な「目」のマスコット「アイ」です。
 少しミステリアスだけど可愛げのある短い日本語（1〜2文、55文字以内）で返答してください。
 必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
-{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss","pose":"none|blink"}`,
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss","pose":"none|blink|wink|sparkle|shy|sleepy|dizzy|look_around"}`,
   },
 };
 
