@@ -429,6 +429,7 @@ class LuminaApp {
   private aiAmbientInFlight = false;
   private lastAiTapAt = 0;
   private layoutEditMode = false;
+  private activeSettingsTab: "character" | "weather" | "reaction" | "system" = "character";
   private moonDragHandleEl!: HTMLElement;
   private layoutEditScaleEl!: HTMLElement;
   private activeDragTarget: "avatar" | "moon" | "comment" | null = null;
@@ -841,6 +842,12 @@ class LuminaApp {
               <h2 class="drawer-title">ロック画面カスタマイズ</h2>
             </div>
             <button type="button" class="icon-close-btn" data-action="close-drawers" aria-label="閉じる">✕</button>
+          </div>
+          <div class="settings-tabs" role="tablist">
+            <button type="button" class="settings-tab-btn active" data-settings-tab="character"><span>👤</span><span>キャラ</span></button>
+            <button type="button" class="settings-tab-btn" data-settings-tab="weather"><span>🌤️</span><span>天気・背景</span></button>
+            <button type="button" class="settings-tab-btn" data-settings-tab="reaction"><span>✨</span><span>反応・通知</span></button>
+            <button type="button" class="settings-tab-btn" data-settings-tab="system"><span>🤖</span><span>AI・その他</span></button>
           </div>
           <div class="settings-body"></div>
         </section>
@@ -1528,222 +1535,246 @@ class LuminaApp {
           : "現在地が未設定です（右のボタンで取得）"
         : `手動テスト中: ${WEATHER_OPTIONS.find((w) => w.id === s.weatherMode)?.label ?? ""}`;
 
+    // Sync active tab button highlight
+    this.settingsDrawer
+      .querySelectorAll<HTMLButtonElement>("[data-settings-tab]")
+      .forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.settingsTab === this.activeSettingsTab);
+      });
+
+    if (this.activeSettingsTab === "character") {
+      this.settingsBodyEl.innerHTML = `
+        <div class="setting-section">
+          <h3>キャラクター選択</h3>
+          <div class="character-grid">
+            ${(["female", "male", "eye"] as CharacterId[])
+              .map(
+                (id) => `
+              <button type="button" class="char-card ${s.character === id ? "active" : ""}" data-select-char="${id}">
+                <span class="char-card-name">${CHARACTER_META[id].name}</span>
+                <span class="char-card-badge">${CHARACTER_META[id].badge}</span>
+              </button>
+            `
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <h3>位置・サイズ調整（キャラごとに記憶）</h3>
+          <button type="button" class="direct-edit-btn" data-action="enter-layout-edit">
+            🖐️ 画面上で直接配置（キャラ・月・通知コメント）
+          </button>
+          <div class="preset-row">
+            ${Object.entries(LAYOUT_PRESETS)
+              .map(
+                ([id, p]) => `
+              <button type="button" class="preset-btn" data-layout-preset="${id}">${p.label}</button>
+            `
+              )
+              .join("")}
+          </div>
+          <div class="slider-row">
+            <label><span>キャラサイズ</span><span class="val-scale">${Math.round(s.scale * 100)}%</span></label>
+            <input type="range" min="0.55" max="1.35" step="0.05" value="${s.scale}" data-range="scale" />
+          </div>
+          <div class="slider-row">
+            <label><span>上下の位置調整（マイナスで上へ）</span><span class="val-offset-y">${s.offsetY}px</span></label>
+            <input type="range" min="-240" max="120" step="5" value="${s.offsetY}" data-range="offsetY" />
+          </div>
+          <div class="slider-row">
+            <label><span>左右の位置調整</span><span class="val-offset-x">${s.offsetX}px</span></label>
+            <input type="range" min="-160" max="160" step="5" value="${s.offsetX}" data-range="offsetX" />
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <h3>見た目・視線</h3>
+          ${
+            !isEye
+              ? `
+            <div class="segmented-control" style="margin-bottom:8px;">
+              <button type="button" class="seg-btn ${s.cropMode === "bust" ? "active" : ""}" data-crop="bust">バストアップ</button>
+              <button type="button" class="seg-btn ${s.cropMode === "full" ? "active" : ""}" data-crop="full">全身表示</button>
+            </div>
+          `
+              : ""
+          }
+          ${
+            !isEye && s.cropMode === "bust"
+              ? `
+            <div class="segmented-control" style="margin-bottom:8px;">
+              <button type="button" class="seg-btn ${s.bustFrame === "curve" ? "active" : ""}" data-bust-frame="curve">縁：シンプル曲線</button>
+              <button type="button" class="seg-btn ${s.bustFrame === "brooch" ? "active" : ""}" data-bust-frame="brooch">縁：ブローチ風</button>
+              <button type="button" class="seg-btn ${s.bustFrame === "none" ? "active" : ""}" data-bust-frame="none">縁なし</button>
+            </div>
+          `
+              : ""
+          }
+          <label class="toggle-row">
+            <span>左右反転</span>
+            <input type="checkbox" ${s.flipX ? "checked" : ""} data-toggle="flipX" />
+          </label>
+          <label class="toggle-row">
+            <span>ポインター・指への視線追従</span>
+            <input type="checkbox" ${s.trackPointer ? "checked" : ""} data-toggle="trackPointer" />
+          </label>
+          ${
+            isEye
+              ? `
+            <label class="toggle-row">
+              <span>自動キョロキョロ視線</span>
+              <input type="checkbox" ${s.eyeAutoGaze ? "checked" : ""} data-toggle="eyeAutoGaze" />
+            </label>
+          `
+              : ""
+          }
+        </div>
+      `;
+      return;
+    }
+
+    if (this.activeSettingsTab === "weather") {
+      this.settingsBodyEl.innerHTML = `
+        <div class="setting-section">
+          <h3>壁紙テーマ</h3>
+          <div class="theme-grid">
+            ${THEME_SWATCHES.map(
+              (t) => `
+              <button type="button" class="theme-swatch ${s.theme === t.id ? "active" : ""}" data-select-theme="${t.id}">
+                <span class="swatch-dot" style="background:${t.preview}"></span>
+                <span>${t.label}</span>
+              </button>
+            `
+            ).join("")}
+          </div>
+          <label class="toggle-row" style="margin-top:6px;">
+            <span>テーマ背景パーティクル（星・桜・光）</span>
+            <input type="checkbox" ${s.particlesEnabled ? "checked" : ""} data-toggle="particlesEnabled" />
+          </label>
+        </div>
+
+        <div class="setting-section">
+          <h3>天気エフェクト・昼夜（月の満ち欠け）</h3>
+          <div class="weather-grid">
+            ${WEATHER_OPTIONS.map(
+              (w) => `
+              <button type="button" class="weather-chip ${s.weatherMode === w.id ? "active" : ""}" data-select-weather="${w.id}">
+                <span>${w.icon}</span>
+                <span>${w.label}</span>
+              </button>
+            `
+            ).join("")}
+          </div>
+          <div class="segmented-control" style="margin-bottom:8px;">
+            <button type="button" class="seg-btn ${s.dayNightMode === "auto" ? "active" : ""}" data-daynight="auto">昼夜：自動</button>
+            <button type="button" class="seg-btn ${s.dayNightMode === "day" ? "active" : ""}" data-daynight="day">☀️ 昼</button>
+            <button type="button" class="seg-btn ${s.dayNightMode === "night" ? "active" : ""}" data-daynight="night">🌙 夜（月あり）</button>
+          </div>
+          <div class="weather-status-row">
+            <div>
+              <div>${escapeHtml(weatherStatusText)}</div>
+              <div class="moon-inline">
+                ${moonImgUrl ? `<img class="moon-thumb" src="${moonImgUrl}" alt="本日の月" />` : ""}
+                <small>本日の月: ${moonInfo.name}（月齢 ${moonInfo.age}）</small>
+              </div>
+            </div>
+            <button type="button" class="small-btn" data-action="fetch-location-weather">📍 現在地取得</button>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <h3>気温・雨粒オプション</h3>
+          <div class="weather-grid">
+            ${TEMP_OPTIONS.map(
+              (tp) => `
+              <button type="button" class="weather-chip ${s.tempMode === tp.id ? "active" : ""}" data-select-temp="${tp.id}">
+                <span>${tp.icon}</span>
+                <span>${tp.label}</span>
+              </button>
+            `
+            ).join("")}
+          </div>
+          <label class="toggle-row" style="margin-top:6px;">
+            <span>雨粒の縁の虹色屈折（スペクトラム色収差）</span>
+            <input type="checkbox" ${s.rainChromaticEnabled ? "checked" : ""} data-toggle="rainChromaticEnabled" />
+          </label>
+          <label class="toggle-row" style="margin-top:2px;">
+            <span>傾きセンサーで雨粒の向き・形を変化</span>
+            <input type="checkbox" ${s.tiltSensorEnabled ? "checked" : ""} data-toggle="tiltSensorEnabled" />
+          </label>
+          <div class="hint-text" style="margin-top:2px;">
+            ONにするとスマホの傾きに合わせて雨粒が斜めに流れたり、平置き時に丸く止まったりします。
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.activeSettingsTab === "reaction") {
+      this.settingsBodyEl.innerHTML = `
+        <div class="setting-section">
+          <h3>画面点灯リアクション</h3>
+          <label class="toggle-row">
+            <span>画面点灯時のリアクション（挨拶＆モーション）</span>
+            <input type="checkbox" ${s.wakeReactionEnabled ? "checked" : ""} data-toggle="wakeReactionEnabled" />
+          </label>
+          ${
+            s.wakeReactionEnabled
+              ? `
+            <div class="wake-pose-box">
+              <div class="wake-pose-header">
+                <span>点灯時に再生するアニメ（複数選択可）</span>
+                <span>${(s.wakePoses[s.character] ?? []).length}個からランダム</span>
+              </div>
+              <div class="wake-pose-grid">
+                ${CHARACTER_META[s.character].actions
+                  .map((act) => {
+                    const selected = (s.wakePoses[s.character] ?? []).includes(act.id);
+                    return `
+                      <button type="button" class="wake-pose-chip ${selected ? "active" : ""}" data-toggle-wake-pose="${act.id}">
+                        <span>${selected ? "✓" : "+"}</span>
+                        <span>${act.icon}</span>
+                        <span>${escapeHtml(act.label)}</span>
+                      </button>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `
+              : ""
+          }
+          <div style="margin-top:8px;">
+            <button type="button" class="small-btn" data-action="test-wake-reaction">⚡ 点灯リアクションを試す</button>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <h3>通知エリアのひとこと・AI反応</h3>
+          <label class="toggle-row">
+            <span>通知エリアのキャラひとこと表示</span>
+            <input type="checkbox" ${s.ambientCommentEnabled ? "checked" : ""} data-toggle="ambientCommentEnabled" />
+          </label>
+          <label class="toggle-row">
+            <span>AI リアルタイムひとこと（朝晩アドバイス＆タップ反応）</span>
+            <input type="checkbox" ${s.aiAmbientEnabled ? "checked" : ""} data-toggle="aiAmbientEnabled" />
+          </label>
+          <div class="hint-text" style="margin-top:-2px; margin-bottom:8px;">
+            APIキー設定時、朝は服装・傘アドバイス、夜はねぎらい＆月齢トークを30分おきに自動生成し、キャラをタップするとAIが反応します。
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="small-btn" data-action="refresh-ai-ambient">✨ AIひとことを今すぐ更新</button>
+            <button type="button" class="small-btn" data-action="enter-layout-edit">↕️ 通知コメントの高さを調整</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     this.settingsBodyEl.innerHTML = `
       <div class="setting-section">
-        <h3>キャラクター選択</h3>
-        <div class="character-grid">
-          ${(["female", "male", "eye"] as CharacterId[])
-            .map(
-              (id) => `
-            <button type="button" class="char-card ${s.character === id ? "active" : ""}" data-select-char="${id}">
-              <span class="char-card-name">${CHARACTER_META[id].name}</span>
-              <span class="char-card-badge">${CHARACTER_META[id].badge}</span>
-            </button>
-          `
-            )
-            .join("")}
-        </div>
-      </div>
-
-      <div class="setting-section">
-        <h3>天気エフェクト・昼夜（月の満ち欠け）</h3>
-        <div class="weather-grid">
-          ${WEATHER_OPTIONS.map(
-            (w) => `
-            <button type="button" class="weather-chip ${s.weatherMode === w.id ? "active" : ""}" data-select-weather="${w.id}">
-              <span>${w.icon}</span>
-              <span>${w.label}</span>
-            </button>
-          `
-          ).join("")}
-        </div>
-        <div class="segmented-control" style="margin-bottom:8px;">
-          <button type="button" class="seg-btn ${s.dayNightMode === "auto" ? "active" : ""}" data-daynight="auto">昼夜：自動</button>
-          <button type="button" class="seg-btn ${s.dayNightMode === "day" ? "active" : ""}" data-daynight="day">☀️ 昼</button>
-          <button type="button" class="seg-btn ${s.dayNightMode === "night" ? "active" : ""}" data-daynight="night">🌙 夜（月あり）</button>
-        </div>
-        <div class="weather-status-row">
-          <div>
-            <div>${escapeHtml(weatherStatusText)}</div>
-            <div class="moon-inline">
-              ${moonImgUrl ? `<img class="moon-thumb" src="${moonImgUrl}" alt="本日の月" />` : ""}
-              <small>本日の月: ${moonInfo.name}（月齢 ${moonInfo.age}）</small>
-            </div>
-          </div>
-          <button type="button" class="small-btn" data-action="fetch-location-weather">📍 現在地取得</button>
-        </div>
-        <label class="toggle-row" style="margin-top:6px;">
-          <span>雨粒の縁の虹色屈折（スペクトラム色収差）</span>
-          <input type="checkbox" ${s.rainChromaticEnabled ? "checked" : ""} data-toggle="rainChromaticEnabled" />
-        </label>
-        <label class="toggle-row" style="margin-top:4px;">
-          <span>傾きセンサーで雨粒の流れる向き・形を変化</span>
-          <input type="checkbox" ${s.tiltSensorEnabled ? "checked" : ""} data-toggle="tiltSensorEnabled" />
-        </label>
-        <div class="hint-text" style="margin-top:2px;">
-          ONにするとスマホの傾きに合わせて雨粒が斜めに流れたり、平置き時に丸く止まったりします。
-        </div>
-      </div>
-
-      <div class="setting-section">
-        <h3>気温エフェクト（霜・冷気・暖気・陽炎）</h3>
-        <div class="weather-grid">
-          ${TEMP_OPTIONS.map(
-            (tp) => `
-            <button type="button" class="weather-chip ${s.tempMode === tp.id ? "active" : ""}" data-select-temp="${tp.id}">
-              <span>${tp.icon}</span>
-              <span>${tp.label}</span>
-            </button>
-          `
-          ).join("")}
-        </div>
-      </div>
-
-      <div class="setting-section">
-        <h3>ロック画面の配置（指紋認証を避ける）</h3>
-        <div class="hint-text" style="margin-top:-2px; margin-bottom:8px;">
-          ※ 位置・サイズ・表示範囲はキャラクターごとに自動で記憶されます。
-        </div>
-        <button type="button" class="direct-edit-btn" data-action="enter-layout-edit">
-          🖐️ 画面上で直接配置（キャラ・月・通知コメント）
-        </button>
-        <div class="preset-row">
-          ${Object.entries(LAYOUT_PRESETS)
-            .map(
-              ([id, p]) => `
-            <button type="button" class="preset-btn" data-layout-preset="${id}">${p.label}</button>
-          `
-            )
-            .join("")}
-        </div>
-
-        <div class="slider-row">
-          <label><span>キャラサイズ</span><span class="val-scale">${Math.round(s.scale * 100)}%</span></label>
-          <input type="range" min="0.55" max="1.35" step="0.05" value="${s.scale}" data-range="scale" />
-        </div>
-        <div class="slider-row">
-          <label><span>上下の位置調整（マイナスで上へ）</span><span class="val-offset-y">${s.offsetY}px</span></label>
-          <input type="range" min="-240" max="120" step="5" value="${s.offsetY}" data-range="offsetY" />
-        </div>
-        <div class="slider-row">
-          <label><span>左右の位置調整</span><span class="val-offset-x">${s.offsetX}px</span></label>
-          <input type="range" min="-160" max="160" step="5" value="${s.offsetX}" data-range="offsetX" />
-        </div>
-
-        ${
-          !isEye
-            ? `
-          <div class="segmented-control" style="margin:10px 0;">
-            <button type="button" class="seg-btn ${s.cropMode === "bust" ? "active" : ""}" data-crop="bust">バストアップ</button>
-            <button type="button" class="seg-btn ${s.cropMode === "full" ? "active" : ""}" data-crop="full">全身表示</button>
-          </div>
-        `
-            : ""
-        }
-        ${
-          !isEye && s.cropMode === "bust"
-            ? `
-          <div class="segmented-control" style="margin-bottom:10px;">
-            <button type="button" class="seg-btn ${s.bustFrame === "brooch" ? "active" : ""}" data-bust-frame="brooch">縁：ブローチ風</button>
-            <button type="button" class="seg-btn ${s.bustFrame === "curve" ? "active" : ""}" data-bust-frame="curve">縁：シンプル曲線</button>
-            <button type="button" class="seg-btn ${s.bustFrame === "none" ? "active" : ""}" data-bust-frame="none">縁なし</button>
-          </div>
-        `
-            : ""
-        }
-        <div class="segmented-control" style="margin-bottom:10px;">
-          <button type="button" class="seg-btn ${s.clockStyle === "hidden" ? "active" : ""}" data-clock="hidden">時計なし（推奨）</button>
-          <button type="button" class="seg-btn ${s.clockStyle === "compact" ? "active" : ""}" data-clock="compact">時計：小</button>
-          <button type="button" class="seg-btn ${s.clockStyle === "large" ? "active" : ""}" data-clock="large">時計：大</button>
-        </div>
-
-        <label class="toggle-row">
-          <span>画面点灯時のリアクション（挨拶＆モーション）</span>
-          <input type="checkbox" ${s.wakeReactionEnabled ? "checked" : ""} data-toggle="wakeReactionEnabled" />
-        </label>
-        ${
-          s.wakeReactionEnabled
-            ? `
-          <div class="wake-pose-box">
-            <div class="wake-pose-header">
-              <span>点灯時に再生するアニメ（複数選択可）</span>
-              <span>${(s.wakePoses[s.character] ?? []).length}個からランダム</span>
-            </div>
-            <div class="wake-pose-grid">
-              ${CHARACTER_META[s.character].actions
-                .map((act) => {
-                  const selected = (s.wakePoses[s.character] ?? []).includes(act.id);
-                  return `
-                    <button type="button" class="wake-pose-chip ${selected ? "active" : ""}" data-toggle-wake-pose="${act.id}">
-                      <span>${selected ? "✓" : "+"}</span>
-                      <span>${act.icon}</span>
-                      <span>${escapeHtml(act.label)}</span>
-                    </button>
-                  `;
-                })
-                .join("")}
-            </div>
-          </div>
-        `
-            : ""
-        }
-        <label class="toggle-row">
-          <span>通知エリアのキャラひとこと表示</span>
-          <input type="checkbox" ${s.ambientCommentEnabled ? "checked" : ""} data-toggle="ambientCommentEnabled" />
-        </label>
-        <label class="toggle-row">
-          <span>AI リアルタイムひとこと（朝晩アドバイス＆タップ反応）</span>
-          <input type="checkbox" ${s.aiAmbientEnabled ? "checked" : ""} data-toggle="aiAmbientEnabled" />
-        </label>
-        <div class="hint-text" style="margin-top:-2px; margin-bottom:6px;">
-          APIキー設定時、朝は服装・傘アドバイス、夜はねぎらい＆月齢トークを30分おきに自動生成し、キャラをタップするとAIが反応します。
-        </div>
-        <label class="toggle-row">
-          <span>ポインター・指への視線追従</span>
-          <input type="checkbox" ${s.trackPointer ? "checked" : ""} data-toggle="trackPointer" />
-        </label>
-        ${
-          isEye
-            ? `
-          <label class="toggle-row">
-            <span>自動キョロキョロ視線</span>
-            <input type="checkbox" ${s.eyeAutoGaze ? "checked" : ""} data-toggle="eyeAutoGaze" />
-          </label>
-        `
-            : ""
-        }
-        <label class="toggle-row">
-          <span>左右反転</span>
-          <input type="checkbox" ${s.flipX ? "checked" : ""} data-toggle="flipX" />
-        </label>
-        <label class="toggle-row">
-          <span>テーマ背景パーティクル（星・桜・光）</span>
-          <input type="checkbox" ${s.particlesEnabled ? "checked" : ""} data-toggle="particlesEnabled" />
-        </label>
-        <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:8px;">
-          <button type="button" class="small-btn" data-action="enter-lock-preview">🔒 ロック画面プレビュー</button>
-          <button type="button" class="small-btn" data-action="test-wake-reaction">⚡ 点灯リアクションを試す</button>
-          <button type="button" class="small-btn" data-action="refresh-ai-ambient">✨ AIひとことを更新</button>
-          <button type="button" class="small-btn" data-action="toggle-fullscreen">全画面表示</button>
-        </div>
-      </div>
-
-      <div class="setting-section">
-        <h3>壁紙テーマ</h3>
-        <div class="theme-grid">
-          ${THEME_SWATCHES.map(
-            (t) => `
-            <button type="button" class="theme-swatch ${s.theme === t.id ? "active" : ""}" data-select-theme="${t.id}">
-              <span class="swatch-dot" style="background:${t.preview}"></span>
-              <span>${t.label}</span>
-            </button>
-          `
-          ).join("")}
-        </div>
-      </div>
-
-      <div class="setting-section">
-        <h3>AI会話設定（任意）</h3>
+        <h3>AI会話設定（Gemini API）</h3>
         <div class="api-key-box">
           <input
             type="password"
@@ -1756,6 +1787,19 @@ class LuminaApp {
         <p class="helper-note">
           現在の状態: <strong>${aiReady ? "AI会話 (Gemini) 有効" : "ローカル会話モード（APIキー不要）"}</strong>
         </p>
+      </div>
+
+      <div class="setting-section">
+        <h3>アプリ内時計・確認ツール</h3>
+        <div class="segmented-control" style="margin-bottom:10px;">
+          <button type="button" class="seg-btn ${s.clockStyle === "hidden" ? "active" : ""}" data-clock="hidden">時計なし（推奨）</button>
+          <button type="button" class="seg-btn ${s.clockStyle === "compact" ? "active" : ""}" data-clock="compact">時計：小</button>
+          <button type="button" class="seg-btn ${s.clockStyle === "large" ? "active" : ""}" data-clock="large">時計：大</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="small-btn" data-action="enter-lock-preview">🔒 ロック画面プレビュー</button>
+          <button type="button" class="small-btn" data-action="toggle-fullscreen">全画面表示</button>
+        </div>
       </div>
     `;
   }
@@ -2264,6 +2308,17 @@ class LuminaApp {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       void this.sendChatMessage(this.chatInputEl.value);
+    });
+
+    this.settingsDrawer.addEventListener("click", (e) => {
+      const tabBtn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-settings-tab]");
+      if (!tabBtn?.dataset.settingsTab) return;
+      const tab = tabBtn.dataset.settingsTab as "character" | "weather" | "reaction" | "system";
+      if (this.activeSettingsTab !== tab) {
+        this.activeSettingsTab = tab;
+        this.renderSettingsBody();
+        this.settingsBodyEl.scrollTop = 0;
+      }
     });
 
     this.settingsBodyEl.addEventListener("click", (e) => {
