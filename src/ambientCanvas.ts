@@ -36,6 +36,13 @@ interface GlassDrop {
   trail: Array<{ x: number; y: number; r: number }>;
 }
 
+interface MicroMist {
+  x: number;
+  y: number;
+  r: number;
+  alpha: number;
+}
+
 interface CloudPuff {
   ox: number;
   oy: number;
@@ -59,13 +66,8 @@ interface LightningBolt {
 }
 
 const SYNODIC_MONTH_DAYS = 29.53058867;
-// Known New Moon: 2000-01-06 18:14 UTC
 const KNOWN_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
 
-/**
- * Returns lunar cycle phase in [0, 1):
- * 0.0 = New Moon, 0.25 = First Quarter, 0.5 = Full Moon, 0.75 = Last Quarter
- */
 export function getMoonPhase(date: Date = new Date()): number {
   const daysSince = (date.getTime() - KNOWN_NEW_MOON_MS) / 86400000;
   const phase = (daysSince % SYNODIC_MONTH_DAYS) / SYNODIC_MONTH_DAYS;
@@ -85,10 +87,14 @@ export function getMoonPhaseLabel(phase: number): { name: string; icon: string; 
 }
 
 export class AmbientCanvas {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private bgCanvas: HTMLCanvasElement;
+  private bgCtx: CanvasRenderingContext2D;
+  private fgCanvas: HTMLCanvasElement;
+  private fgCtx: CanvasRenderingContext2D;
+  private getAvatarCanvas: () => HTMLCanvasElement | null;
   private moonCanvas: HTMLCanvasElement;
   private moonCtx: CanvasRenderingContext2D;
+
   private theme: ResolvedThemeId = "midnight";
   private weather: ResolvedWeatherEffect = "off";
   private isDay = true;
@@ -96,6 +102,7 @@ export class AmbientCanvas {
   private particles: Particle[] = [];
   private weatherDrops: WeatherDrop[] = [];
   private glassDrops: GlassDrop[] = [];
+  private microMist: MicroMist[] = [];
   private clouds: RealisticCloud[] = [];
   private nightStars: Particle[] = [];
   private lightningAlpha = 0;
@@ -107,11 +114,20 @@ export class AmbientCanvas {
   private lastTime = 0;
   private cachedMoonPhase = -1;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("2D context unavailable");
-    this.ctx = ctx;
+  constructor(
+    bgCanvas: HTMLCanvasElement,
+    fgCanvas: HTMLCanvasElement,
+    getAvatarCanvas: () => HTMLCanvasElement | null
+  ) {
+    this.bgCanvas = bgCanvas;
+    this.fgCanvas = fgCanvas;
+    this.getAvatarCanvas = getAvatarCanvas;
+
+    const bgCtx = bgCanvas.getContext("2d");
+    const fgCtx = fgCanvas.getContext("2d");
+    if (!bgCtx || !fgCtx) throw new Error("2D context unavailable");
+    this.bgCtx = bgCtx;
+    this.fgCtx = fgCtx;
 
     this.moonCanvas = document.createElement("canvas");
     this.moonCanvas.width = 160;
@@ -139,9 +155,14 @@ export class AmbientCanvas {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.canvas.width = Math.floor(this.width * dpr);
-    this.canvas.height = Math.floor(this.height * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    this.bgCanvas.width = Math.floor(this.width * dpr);
+    this.bgCanvas.height = Math.floor(this.height * dpr);
+    this.bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    this.fgCanvas.width = Math.floor(this.width * dpr);
+    this.fgCanvas.height = Math.floor(this.height * dpr);
+    this.fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   public setTheme(theme: ResolvedThemeId): void {
@@ -163,8 +184,13 @@ export class AmbientCanvas {
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled && this.weather === "off" && this.isDay) {
-      this.ctx.clearRect(0, 0, this.width, this.height);
+      this.bgCtx.clearRect(0, 0, this.width, this.height);
+      this.fgCtx.clearRect(0, 0, this.width, this.height);
     }
+  }
+
+  private isRainFamily(): boolean {
+    return this.weather === "rain" || this.weather === "heavy_rain" || this.weather === "thunder";
   }
 
   private seedNightStars(): void {
@@ -221,12 +247,12 @@ export class AmbientCanvas {
     const puffs: CloudPuff[] = [];
     const puffCount = 7 + Math.floor(Math.random() * 4);
     for (let i = 0; i < puffCount; i++) {
-      const ratio = i / (puffCount - 1) - 0.5; // -0.5 .. 0.5
+      const ratio = i / (puffCount - 1) - 0.5;
       const arch = 1 - Math.abs(ratio) * 1.35;
       puffs.push({
         ox: ratio * 155 + (Math.random() - 0.5) * 24,
         oy: -Math.max(0, arch) * 30 + (Math.random() - 0.5) * 16,
-        r: (30 + Math.max(0, arch) * 26 + Math.random() * 16),
+        r: 30 + Math.max(0, arch) * 26 + Math.random() * 16,
         shade: 0.4 + Math.random() * 0.6,
       });
     }
@@ -240,17 +266,17 @@ export class AmbientCanvas {
     };
   }
 
-  private createGlassDrop(randomY = true): GlassDrop {
-    const isBig = Math.random() < 0.26;
+  private createGlassDrop(randomY = true, heavy = false): GlassDrop {
+    const isBig = Math.random() < (heavy ? 0.38 : 0.26);
     return {
       x: Math.random() * this.width,
       y: randomY ? Math.random() * this.height : -10 - Math.random() * 40,
-      r: isBig ? 4.2 + Math.random() * 4.5 : 1.6 + Math.random() * 2.6,
-      aspect: isBig ? 1.15 + Math.random() * 0.28 : 1.0 + Math.random() * 0.12,
+      r: isBig ? 5.2 + Math.random() * 5.8 : 2.2 + Math.random() * 2.8,
+      aspect: isBig ? 1.18 + Math.random() * 0.28 : 1.04 + Math.random() * 0.14,
       vy: 0,
-      slideTimer: isBig ? 1.5 + Math.random() * 7 : 999,
+      slideTimer: isBig ? (heavy ? 0.8 + Math.random() * 4.5 : 2.2 + Math.random() * 8.5) : 999,
       isSliding: false,
-      alpha: isBig ? 0.58 + Math.random() * 0.3 : 0.35 + Math.random() * 0.32,
+      alpha: isBig ? 0.72 + Math.random() * 0.22 : 0.45 + Math.random() * 0.3,
       trail: [],
     };
   }
@@ -258,48 +284,65 @@ export class AmbientCanvas {
   private seedWeather(): void {
     this.weatherDrops = [];
     this.glassDrops = [];
+    this.microMist = [];
     this.clouds = [];
 
-    if (this.weather === "rain" || this.weather === "thunder") {
-      const count = this.weather === "thunder" ? 130 : 90;
+    if (this.isRainFamily()) {
+      const isHeavy = this.weather === "heavy_rain" || this.weather === "thunder";
+      const count = isHeavy ? 185 : 68;
       this.weatherDrops = Array.from({ length: count }, () => {
-        const depth = 0.45 + Math.random() * 0.85;
+        const depth = 0.42 + Math.random() * 0.88;
         return {
-          x: Math.random() * (this.width + 140),
+          x: Math.random() * (this.width + 180),
           y: Math.random() * this.height,
-          len: (14 + Math.random() * 22) * depth,
-          r: (0.8 + Math.random() * 0.85) * depth,
-          vx: (this.weather === "thunder" ? -125 : -62) * depth,
-          vy: (this.weather === "thunder" ? 740 : 540) * depth,
-          alpha: (0.18 + Math.random() * 0.3) * depth,
+          len: (isHeavy ? 18 + Math.random() * 28 : 12 + Math.random() * 18) * depth,
+          r: (isHeavy ? 0.95 + Math.random() * 0.95 : 0.7 + Math.random() * 0.75) * depth,
+          vx: (isHeavy ? -155 : -52) * depth,
+          vy: (isHeavy ? 820 : 510) * depth,
+          alpha: (isHeavy ? 0.24 + Math.random() * 0.34 : 0.15 + Math.random() * 0.24) * depth,
           phase: Math.random() * Math.PI * 2,
           depth,
         };
       });
 
-      // Adhered glass raindrops on the screen surface!
-      const glassCount = this.weather === "thunder" ? 56 : 42;
-      this.glassDrops = Array.from({ length: glassCount }, () => this.createGlassDrop(true));
+      const glassCount = isHeavy ? 72 : 30;
+      this.glassDrops = Array.from({ length: glassCount }, () => this.createGlassDrop(true, isHeavy));
 
-      // Overcast storm clouds at top
-      this.clouds = [
-        this.createCloud(24, this.height * 0.14, 1.2),
-        this.createCloud(48, this.height * 0.22, 1.05),
-        this.createCloud(16, this.height * 0.18, 1.3),
-        this.createCloud(60, this.height * 0.28, 0.9),
-      ];
-    } else if (this.weather === "snow") {
-      const count = 88;
+      // Fine condensation mist beads on glass
+      const mistCount = isHeavy ? 110 : 48;
+      this.microMist = Array.from({ length: mistCount }, () => ({
+        x: Math.random() * this.width,
+        y: Math.random() * this.height,
+        r: 0.7 + Math.random() * 1.4,
+        alpha: 0.18 + Math.random() * 0.28,
+      }));
+
+      this.clouds = isHeavy
+        ? [
+            this.createCloud(16, this.height * 0.12, 1.3),
+            this.createCloud(38, this.height * 0.2, 1.2),
+            this.createCloud(10, this.height * 0.16, 1.4),
+            this.createCloud(55, this.height * 0.26, 1.05),
+            this.createCloud(26, this.height * 0.22, 1.15),
+          ]
+        : [
+            this.createCloud(22, this.height * 0.14, 1.15),
+            this.createCloud(50, this.height * 0.22, 1.0),
+            this.createCloud(18, this.height * 0.18, 1.25),
+          ];
+    } else if (this.weather === "snow" || this.weather === "heavy_snow") {
+      const isHeavy = this.weather === "heavy_snow";
+      const count = isHeavy ? 210 : 72;
       this.weatherDrops = Array.from({ length: count }, () => {
-        const depth = 0.4 + Math.random() * 0.95;
+        const depth = 0.38 + Math.random() * 1.05;
         return {
           x: Math.random() * this.width,
           y: Math.random() * this.height,
           len: 0,
-          r: (1.5 + Math.random() * 4.4) * depth,
-          vx: (Math.random() - 0.5) * 20 * depth,
-          vy: (26 + Math.random() * 46) * depth,
-          alpha: (0.38 + Math.random() * 0.55) * Math.min(1, depth + 0.15),
+          r: (isHeavy ? 1.8 + Math.random() * 5.2 : 1.4 + Math.random() * 3.8) * depth,
+          vx: (isHeavy ? -65 - Math.random() * 55 : (Math.random() - 0.5) * 18) * depth,
+          vy: (isHeavy ? 62 + Math.random() * 78 : 24 + Math.random() * 40) * depth,
+          alpha: (isHeavy ? 0.48 + Math.random() * 0.5 : 0.35 + Math.random() * 0.52) * Math.min(1, depth + 0.12),
           phase: Math.random() * Math.PI * 2,
           depth,
         };
@@ -337,7 +380,6 @@ export class AmbientCanvas {
 
     ctx.clearRect(0, 0, size, size);
 
-    // 1. Base illuminated lunar disc
     const discGrad = ctx.createRadialGradient(cx - r * 0.25, cy - r * 0.25, r * 0.1, cx, cy, r);
     discGrad.addColorStop(0, "#fffdf4");
     discGrad.addColorStop(0.65, "#f5ecd2");
@@ -351,7 +393,6 @@ export class AmbientCanvas {
     ctx.fillStyle = discGrad;
     ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
 
-    // 2. Subtle lunar maria (craters / dark seas)
     const maria = [
       { ox: -0.28, oy: -0.18, rr: 0.26, a: 0.13 },
       { ox: 0.16, oy: -0.22, rr: 0.22, a: 0.11 },
@@ -376,34 +417,26 @@ export class AmbientCanvas {
       ctx.fill();
     }
 
-    // 3. Astronomical phase shadow mask (cut out unlit portion smoothly)
-    // phase: 0 = new, 0.25 = first quarter (right lit), 0.5 = full, 0.75 = last quarter (left lit)
     const waxing = phase < 0.5;
-    const k = Math.cos(phase * Math.PI * 2); // +1 at new, 0 at quarters, -1 at full
+    const k = Math.cos(phase * Math.PI * 2);
     const termRx = Math.abs(k) * r;
 
     ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = "rgba(0, 0, 0, 0.92)"; // leave faint 8% earthshine!
+    ctx.fillStyle = "rgba(0, 0, 0, 0.92)";
     ctx.beginPath();
 
     if (waxing) {
-      // Right side lit -> shadow on left half
       ctx.arc(cx, cy, r + 1, Math.PI * 0.5, Math.PI * 1.5, false);
       if (k > 0) {
-        // Crescent: shadow bulges to the right
         ctx.ellipse(cx, cy, termRx, r + 1, 0, -Math.PI * 0.5, Math.PI * 0.5, false);
       } else {
-        // Gibbous: lit bulges to the left (shadow curves inward)
         ctx.ellipse(cx, cy, termRx, r + 1, 0, -Math.PI * 0.5, Math.PI * 0.5, true);
       }
     } else {
-      // Left side lit -> shadow on right half
       ctx.arc(cx, cy, r + 1, -Math.PI * 0.5, Math.PI * 0.5, false);
       if (k > 0) {
-        // Waning crescent: shadow bulges to the left
         ctx.ellipse(cx, cy, termRx, r + 1, 0, Math.PI * 0.5, -Math.PI * 0.5, false);
       } else {
-        // Waning gibbous: lit bulges to the right
         ctx.ellipse(cx, cy, termRx, r + 1, 0, Math.PI * 0.5, -Math.PI * 0.5, true);
       }
     }
@@ -419,10 +452,10 @@ export class AmbientCanvas {
       this.renderMoonTexture(phase);
     }
 
-    // Starlight in night mode (softly dimmed when cloudy/rainy)
-    const starVis =
-      this.weather === "rain" || this.weather === "thunder"
-        ? 0.14
+    const starVis = this.isRainFamily()
+      ? 0.12
+      : this.weather === "heavy_snow"
+        ? 0.18
         : this.weather === "cloudy"
           ? 0.35
           : 0.92;
@@ -435,21 +468,18 @@ export class AmbientCanvas {
       ctx.fill();
     }
 
-    // Place moon in upper-right sky (clear of Android's left-side lock-screen clock)
     const moonX = this.width * 0.78;
     const moonY = Math.max(84, this.height * 0.13);
     const moonDrawSize = Math.min(92, Math.max(66, this.width * 0.19));
-    const cloudVeil =
-      this.weather === "rain" || this.weather === "thunder"
-        ? 0.28
+    const cloudVeil = this.isRainFamily()
+      ? 0.24
+      : this.weather === "heavy_snow"
+        ? 0.32
         : this.weather === "cloudy"
           ? 0.62
           : 1.0;
 
-    // Illumination factor (0 at new moon, 1 at full moon)
     const illum = 0.5 * (1 - Math.cos(phase * Math.PI * 2));
-
-    // Soft atmospheric lunar halo
     const haloR = moonDrawSize * (1.25 + illum * 0.75);
     const halo = ctx.createRadialGradient(moonX, moonY, moonDrawSize * 0.18, moonX, moonY, haloR);
     halo.addColorStop(0, `rgba(254, 249, 224, ${(0.22 * illum * cloudVeil).toFixed(3)})`);
@@ -460,7 +490,6 @@ export class AmbientCanvas {
     ctx.arc(moonX, moonY, haloR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw the crisp astronomical phase moon
     ctx.save();
     ctx.globalAlpha = cloudVeil;
     ctx.drawImage(
@@ -474,7 +503,7 @@ export class AmbientCanvas {
   }
 
   private drawRealisticClouds(ctx: CanvasRenderingContext2D, dt: number): void {
-    const isStorm = this.weather === "rain" || this.weather === "thunder";
+    const isStorm = this.isRainFamily();
     for (const cloud of this.clouds) {
       cloud.x += cloud.vx * dt;
       if (cloud.x - 220 * cloud.scale > this.width) {
@@ -497,8 +526,8 @@ export class AmbientCanvas {
 
         if (this.isDay) {
           if (isStorm) {
-            g.addColorStop(0, `rgba(203, 213, 225, ${(cloud.alpha * 0.9).toFixed(3)})`);
-            g.addColorStop(0.55, `rgba(100, 116, 139, ${(cloud.alpha * 0.72).toFixed(3)})`);
+            g.addColorStop(0, `rgba(203, 213, 225, ${(cloud.alpha * 0.92).toFixed(3)})`);
+            g.addColorStop(0.55, `rgba(100, 116, 139, ${(cloud.alpha * 0.76).toFixed(3)})`);
             g.addColorStop(1, "rgba(71, 85, 105, 0)");
           } else {
             g.addColorStop(0, `rgba(255, 255, 255, ${(cloud.alpha * 1.15).toFixed(3)})`);
@@ -507,8 +536,8 @@ export class AmbientCanvas {
           }
         } else {
           if (isStorm) {
-            g.addColorStop(0, `rgba(71, 85, 105, ${(cloud.alpha * 0.85).toFixed(3)})`);
-            g.addColorStop(0.55, `rgba(30, 41, 59, ${(cloud.alpha * 0.72).toFixed(3)})`);
+            g.addColorStop(0, `rgba(71, 85, 105, ${(cloud.alpha * 0.88).toFixed(3)})`);
+            g.addColorStop(0.55, `rgba(30, 41, 59, ${(cloud.alpha * 0.75).toFixed(3)})`);
             g.addColorStop(1, "rgba(15, 23, 42, 0)");
           } else {
             g.addColorStop(0, `rgba(148, 163, 184, ${(cloud.alpha * 0.62).toFixed(3)})`);
@@ -526,34 +555,52 @@ export class AmbientCanvas {
     }
   }
 
-  private drawGlassRaindrops(ctx: CanvasRenderingContext2D, dt: number): void {
+  private drawForegroundGlassRaindrops(ctx: CanvasRenderingContext2D, dt: number): void {
+    const isHeavy = this.weather === "heavy_rain" || this.weather === "thunder";
+
+    // 1. Fine condensation mist beads on glass
+    for (const m of this.microMist) {
+      ctx.fillStyle = this.isDay
+        ? `rgba(255, 255, 255, ${m.alpha.toFixed(3)})`
+        : `rgba(203, 225, 255, ${(m.alpha * 0.82).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Grab live avatar canvas & its screen rect for real convex-lens pixel magnification!
+    const avatarCanvas = this.getAvatarCanvas();
+    const avatarRect =
+      avatarCanvas && avatarCanvas.width > 0 && avatarCanvas.height > 0
+        ? avatarCanvas.getBoundingClientRect()
+        : null;
+
+    // 2. Realistic convex-lens raindrops
     for (const d of this.glassDrops) {
-      // Occasional slow sliding down the glass screen
       d.slideTimer -= dt;
-      if (d.slideTimer <= 0 && !d.isSliding && d.r >= 3.8) {
+      if (d.slideTimer <= 0 && !d.isSliding && d.r >= 4.6) {
         d.isSliding = true;
-        d.vy = 18 + Math.random() * 28;
+        d.vy = (isHeavy ? 28 : 16) + Math.random() * 28;
       }
 
       if (d.isSliding) {
-        d.vy = Math.min(95, d.vy + 22 * dt);
+        d.vy = Math.min(isHeavy ? 145 : 92, d.vy + (isHeavy ? 34 : 20) * dt);
         d.y += d.vy * dt;
-        d.x += Math.sin(d.y * 0.045) * 6 * dt;
+        d.x += Math.sin(d.y * 0.042) * 7 * dt;
 
-        // Leave tiny residual moisture beads behind sliding drop
-        if (Math.random() < dt * 9 && d.trail.length < 10) {
-          d.trail.push({ x: d.x, y: d.y - d.r * 0.9, r: 0.9 + Math.random() * 1.1 });
+        if (Math.random() < dt * 11 && d.trail.length < 14) {
+          d.trail.push({ x: d.x, y: d.y - d.r * 0.85, r: 0.9 + Math.random() * 1.25 });
         }
 
         if (d.y > this.height + 24) {
-          Object.assign(d, this.createGlassDrop(false));
+          Object.assign(d, this.createGlassDrop(false, isHeavy));
           continue;
         }
       }
 
-      // Draw tiny wet trail beads
+      // Draw residual wet trail beads behind sliding drop
       for (const tb of d.trail) {
-        ctx.fillStyle = `rgba(226, 238, 255, ${(d.alpha * 0.35).toFixed(3)})`;
+        ctx.fillStyle = `rgba(226, 240, 255, ${(d.alpha * 0.32).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(tb.x, tb.y, tb.r, 0, Math.PI * 2);
         ctx.fill();
@@ -562,37 +609,110 @@ export class AmbientCanvas {
       const rx = d.r;
       const ry = d.r * d.aspect;
 
-      // 1. Subtle drop shadow underneath glass bead
-      ctx.fillStyle = `rgba(15, 23, 42, ${(d.alpha * 0.24).toFixed(3)})`;
+      // A. Soft directional contact shadow below-right of the droplet
+      ctx.fillStyle = `rgba(8, 15, 32, ${(d.alpha * 0.32).toFixed(3)})`;
       ctx.beginPath();
-      ctx.ellipse(d.x + 0.7, d.y + 1.3, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
+      ctx.ellipse(d.x + rx * 0.14, d.y + ry * 0.22, rx * 1.06, ry * 1.06, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 2. Translucent water refraction body (darker top, brighter caustic bottom)
-      const bodyGrad = ctx.createLinearGradient(d.x, d.y - ry, d.x, d.y + ry);
-      if (this.isDay) {
-        bodyGrad.addColorStop(0, `rgba(148, 163, 184, ${(d.alpha * 0.32).toFixed(3)})`);
-        bodyGrad.addColorStop(0.55, `rgba(224, 242, 254, ${(d.alpha * 0.18).toFixed(3)})`);
-        bodyGrad.addColorStop(1, `rgba(255, 255, 255, ${(d.alpha * 0.52).toFixed(3)})`);
-      } else {
-        bodyGrad.addColorStop(0, `rgba(15, 23, 42, ${(d.alpha * 0.42).toFixed(3)})`);
-        bodyGrad.addColorStop(0.55, `rgba(147, 197, 253, ${(d.alpha * 0.18).toFixed(3)})`);
-        bodyGrad.addColorStop(1, `rgba(224, 242, 254, ${(d.alpha * 0.46).toFixed(3)})`);
-      }
-      ctx.fillStyle = bodyGrad;
+      // B. Clipped convex-lens interior
+      ctx.save();
       ctx.beginPath();
       ctx.ellipse(d.x, d.y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.clip();
 
-      // 3. Delicate glass rim
-      ctx.strokeStyle = `rgba(255, 255, 255, ${(d.alpha * 0.34).toFixed(3)})`;
-      ctx.lineWidth = 0.7;
+      // B1. Refracted inverted sky/ambient gradient inside lens
+      const skyRefract = ctx.createLinearGradient(d.x, d.y - ry, d.x, d.y + ry);
+      if (this.isDay) {
+        skyRefract.addColorStop(0, `rgba(71, 85, 105, ${(d.alpha * 0.42).toFixed(3)})`);
+        skyRefract.addColorStop(0.5, `rgba(203, 224, 245, ${(d.alpha * 0.16).toFixed(3)})`);
+        skyRefract.addColorStop(1, `rgba(255, 255, 255, ${(d.alpha * 0.62).toFixed(3)})`);
+      } else {
+        skyRefract.addColorStop(0, `rgba(2, 6, 23, ${(d.alpha * 0.56).toFixed(3)})`);
+        skyRefract.addColorStop(0.52, `rgba(96, 165, 250, ${(d.alpha * 0.16).toFixed(3)})`);
+        skyRefract.addColorStop(1, `rgba(219, 234, 254, ${(d.alpha * 0.52).toFixed(3)})`);
+      }
+      ctx.fillStyle = skyRefract;
+      ctx.fillRect(d.x - rx - 1, d.y - ry - 1, rx * 2 + 2, ry * 2 + 2);
+
+      // B2. Real convex-lens pixel magnification of the Live2D character underneath!
+      if (
+        avatarCanvas &&
+        avatarRect &&
+        avatarRect.width > 0 &&
+        avatarRect.height > 0 &&
+        d.r >= 3.2 &&
+        d.x + rx > avatarRect.left &&
+        d.x - rx < avatarRect.right &&
+        d.y + ry > avatarRect.top &&
+        d.y - ry < avatarRect.bottom
+      ) {
+        const zoom = 1.48; // convex lens magnification factor
+        const scaleX = avatarCanvas.width / avatarRect.width;
+        const scaleY = avatarCanvas.height / avatarRect.height;
+        const sampleW = (rx * 2 * scaleX) / zoom;
+        const sampleH = (ry * 2 * scaleY) / zoom;
+        const sx = (d.x - avatarRect.left) * scaleX - sampleW / 2;
+        const sy = (d.y - avatarRect.top) * scaleY - sampleH / 2;
+
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        // Subtle vertical inversion like a real spherical water droplet
+        ctx.scale(1, -1);
+        ctx.globalAlpha = 0.88;
+        try {
+          ctx.drawImage(
+            avatarCanvas,
+            sx,
+            sy,
+            sampleW,
+            sampleH,
+            -rx,
+            -ry,
+            rx * 2,
+            ry * 2
+          );
+        } catch {
+          // ignore out-of-bounds drawImage edge cases
+        }
+        ctx.restore();
+      }
+
+      // B3. Internal caustic crescent glow along the bottom rim (focused light)
+      const caustic = ctx.createRadialGradient(
+        d.x,
+        d.y + ry * 0.52,
+        rx * 0.1,
+        d.x,
+        d.y + ry * 0.45,
+        rx * 0.95
+      );
+      caustic.addColorStop(0, `rgba(255, 255, 255, ${(d.alpha * 0.58).toFixed(3)})`);
+      caustic.addColorStop(0.65, `rgba(219, 234, 254, ${(d.alpha * 0.18).toFixed(3)})`);
+      caustic.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = caustic;
+      ctx.fillRect(d.x - rx, d.y - ry, rx * 2, ry * 2);
+
+      // B4. Upper inner dark meniscus shadow
+      const topShadow = ctx.createLinearGradient(d.x, d.y - ry, d.x, d.y - ry * 0.1);
+      topShadow.addColorStop(0, `rgba(15, 23, 42, ${(d.alpha * 0.42).toFixed(3)})`);
+      topShadow.addColorStop(1, "rgba(15, 23, 42, 0)");
+      ctx.fillStyle = topShadow;
+      ctx.fillRect(d.x - rx, d.y - ry, rx * 2, ry);
+
+      ctx.restore();
+
+      // C. Crisp glass edge rim
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(d.alpha * 0.42).toFixed(3)})`;
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.ellipse(d.x, d.y, rx, ry, 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      // 4. Crisp specular pinpoint highlight (top-left)
-      ctx.fillStyle = `rgba(255, 255, 255, ${(d.alpha * 0.85).toFixed(3)})`;
+      // D. Razor-sharp specular glint pinpoint (upper-left)
+      ctx.fillStyle = `rgba(255, 255, 255, ${(d.alpha * 0.94).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(d.x - rx * 0.32, d.y - ry * 0.34, Math.max(0.65, rx * 0.22), 0, Math.PI * 2);
+      ctx.arc(d.x - rx * 0.34, d.y - ry * 0.36, Math.max(0.75, rx * 0.2), 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -637,26 +757,26 @@ export class AmbientCanvas {
   }
 
   private render(dt: number, t: number): void {
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.width, this.height);
+    const bg = this.bgCtx;
+    const fg = this.fgCtx;
+    bg.clearRect(0, 0, this.width, this.height);
+    fg.clearRect(0, 0, this.width, this.height);
 
-    // Night sky: render stars + astronomical moon phase
     if (!this.isDay) {
-      this.drawNightSkyMoon(ctx, t);
+      this.drawNightSkyMoon(bg, t);
     }
 
     if (this.enabled) {
-      this.renderThemeParticles(ctx, dt, t);
+      this.renderThemeParticles(bg, dt, t);
     }
     if (this.weather !== "off") {
-      this.renderWeatherLayer(ctx, dt, t);
+      this.renderWeatherLayer(bg, fg, dt, t);
     }
   }
 
   private renderThemeParticles(ctx: CanvasRenderingContext2D, dt: number, t: number): void {
     for (const p of this.particles) {
       if (this.theme === "midnight") {
-        // Avoid double-brightening stars if night sky already draws them
         if (!this.isDay) continue;
         const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.1 + p.phase));
         ctx.fillStyle = `rgba(255, 255, 255, ${(p.alpha * twinkle).toFixed(3)})`;
@@ -711,40 +831,51 @@ export class AmbientCanvas {
     }
   }
 
-  private renderWeatherLayer(ctx: CanvasRenderingContext2D, dt: number, t: number): void {
+  private renderWeatherLayer(
+    bg: CanvasRenderingContext2D,
+    fg: CanvasRenderingContext2D,
+    dt: number,
+    t: number
+  ): void {
     if (this.weather === "clear") {
       if (this.isDay) {
-        // Warm sunlit lens glow + soft diagonal sunbeams
-        const sunX = this.width * 0.84;
-        const sunY = this.height * 0.08;
-        const grad = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, this.width * 0.95);
-        grad.addColorStop(0, "rgba(255, 251, 225, 0.42)");
-        grad.addColorStop(0.35, "rgba(253, 224, 71, 0.14)");
-        grad.addColorStop(1, "rgba(255, 255, 255, 0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, this.width, this.height);
+        // Off-screen top-right sunlight source so no artificial point-origin appears inside the screen!
+        const sunX = this.width * 1.26;
+        const sunY = -this.height * 0.2;
+        const glowRadius = Math.hypot(this.width, this.height) * 0.95;
 
-        // Diagonal gentle sun rays
-        ctx.save();
-        ctx.translate(sunX, sunY);
-        for (let i = 0; i < 3; i++) {
-          const angle = 2.1 + i * 0.24 + Math.sin(t * 0.3 + i) * 0.03;
-          ctx.save();
-          ctx.rotate(angle);
-          const rg = ctx.createLinearGradient(0, 0, this.height * 0.85, 0);
-          rg.addColorStop(0, "rgba(255, 250, 220, 0.12)");
-          rg.addColorStop(1, "rgba(255, 250, 220, 0)");
-          ctx.fillStyle = rg;
-          ctx.beginPath();
-          ctx.moveTo(0, -14);
-          ctx.lineTo(this.height * 0.85, -70);
-          ctx.lineTo(this.height * 0.85, 70);
-          ctx.lineTo(0, 14);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
+        const wash = bg.createRadialGradient(sunX, sunY, 40, sunX, sunY, glowRadius);
+        wash.addColorStop(0, "rgba(255, 252, 232, 0.34)");
+        wash.addColorStop(0.45, "rgba(254, 240, 138, 0.11)");
+        wash.addColorStop(1, "rgba(255, 255, 255, 0)");
+        bg.fillStyle = wash;
+        bg.fillRect(0, 0, this.width, this.height);
+
+        // Soft parallel-ish feathered diagonal sunbeams entering from off-screen top-right
+        bg.save();
+        bg.translate(sunX, sunY);
+        const beamCount = 4;
+        for (let i = 0; i < beamCount; i++) {
+          const angle = 2.28 + i * 0.14 + Math.sin(t * 0.25 + i * 1.3) * 0.018;
+          const beamLen = glowRadius * 1.05;
+          bg.save();
+          bg.rotate(angle);
+          const rg = bg.createLinearGradient(0, 0, beamLen, 0);
+          rg.addColorStop(0, "rgba(255, 251, 224, 0.0)");
+          rg.addColorStop(0.28, "rgba(255, 251, 224, 0.1)");
+          rg.addColorStop(0.65, "rgba(255, 251, 224, 0.05)");
+          rg.addColorStop(1, "rgba(255, 251, 224, 0)");
+          bg.fillStyle = rg;
+          bg.beginPath();
+          bg.moveTo(0, -28);
+          bg.lineTo(beamLen, -110);
+          bg.lineTo(beamLen, 110);
+          bg.lineTo(0, 28);
+          bg.closePath();
+          bg.fill();
+          bg.restore();
         }
-        ctx.restore();
+        bg.restore();
       }
 
       for (const d of this.weatherDrops) {
@@ -755,73 +886,98 @@ export class AmbientCanvas {
           d.x = Math.random() * this.width;
         }
         const glow = 0.55 + 0.45 * Math.sin(t * 1.8 + d.phase);
-        ctx.fillStyle = this.isDay
+        bg.fillStyle = this.isDay
           ? `rgba(255, 248, 210, ${(d.alpha * glow).toFixed(3)})`
           : `rgba(224, 231, 255, ${(d.alpha * 0.75 * glow).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-        ctx.fill();
+        bg.beginPath();
+        bg.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        bg.fill();
       }
       return;
     }
 
     if (this.weather === "cloudy") {
-      this.drawRealisticClouds(ctx, dt);
+      this.drawRealisticClouds(bg, dt);
       return;
     }
 
-    if (this.weather === "snow") {
-      for (const d of this.weatherDrops) {
-        d.x += (d.vx + Math.sin(t * 1.2 + d.phase) * 26 * d.depth) * dt;
-        d.y += d.vy * dt;
-        if (d.y > this.height + 14) {
-          d.y = -12;
-          d.x = Math.random() * this.width;
-        }
-        if (d.x < -14) d.x = this.width + 12;
-        if (d.x > this.width + 14) d.x = -12;
+    if (this.weather === "snow" || this.weather === "heavy_snow") {
+      const isHeavy = this.weather === "heavy_snow";
+      if (isHeavy) {
+        // Soft winter blizzard haze near top/bottom edges
+        const haze = bg.createLinearGradient(0, 0, 0, this.height);
+        haze.addColorStop(0, "rgba(226, 232, 240, 0.18)");
+        haze.addColorStop(0.5, "rgba(226, 232, 240, 0.04)");
+        haze.addColorStop(1, "rgba(241, 245, 249, 0.22)");
+        bg.fillStyle = haze;
+        bg.fillRect(0, 0, this.width, this.height);
+      }
 
-        const grad = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.r);
+      for (const d of this.weatherDrops) {
+        const sway = isHeavy ? 38 : 22;
+        d.x += (d.vx + Math.sin(t * (isHeavy ? 1.8 : 1.15) + d.phase) * sway * d.depth) * dt;
+        d.y += d.vy * dt;
+        if (d.y > this.height + 16) {
+          d.y = -14;
+          d.x = Math.random() * (this.width + 120);
+        }
+        if (d.x < -16) d.x = this.width + 14;
+        if (d.x > this.width + 16) d.x = -14;
+
+        // Foreground large flakes render in front of the character for depth!
+        const targetCtx = d.depth > 1.05 ? fg : bg;
+        const grad = targetCtx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.r);
         grad.addColorStop(0, `rgba(255, 255, 255, ${d.alpha.toFixed(3)})`);
         grad.addColorStop(0.65, `rgba(224, 242, 254, ${(d.alpha * 0.65).toFixed(3)})`);
         grad.addColorStop(1, "rgba(255, 255, 255, 0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-        ctx.fill();
+        targetCtx.fillStyle = grad;
+        targetCtx.beginPath();
+        targetCtx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        targetCtx.fill();
       }
       return;
     }
 
-    if (this.weather === "rain" || this.weather === "thunder") {
+    if (this.isRainFamily()) {
+      const isHeavy = this.weather === "heavy_rain" || this.weather === "thunder";
+
       // 1. Storm clouds drifting above
-      this.drawRealisticClouds(ctx, dt);
+      this.drawRealisticClouds(bg, dt);
 
       // 2. Falling rain streaks
-      ctx.lineCap = "round";
+      bg.lineCap = "round";
       const streakRgb = this.isDay ? "214, 232, 250" : "186, 214, 248";
       for (const d of this.weatherDrops) {
         d.x += d.vx * dt;
         d.y += d.vy * dt;
         if (d.y > this.height + 24) {
           d.y = -20 - Math.random() * 40;
-          d.x = Math.random() * (this.width + 180);
+          d.x = Math.random() * (this.width + 220);
         }
-        if (d.x < -30) d.x = this.width + 40;
+        if (d.x < -40) d.x = this.width + 50;
 
         const dx = (d.vx / d.vy) * d.len;
-        ctx.strokeStyle = `rgba(${streakRgb}, ${d.alpha.toFixed(3)})`;
-        ctx.lineWidth = d.r;
-        ctx.beginPath();
-        ctx.moveTo(d.x, d.y);
-        ctx.lineTo(d.x + dx, d.y + d.len);
-        ctx.stroke();
+        bg.strokeStyle = `rgba(${streakRgb}, ${d.alpha.toFixed(3)})`;
+        bg.lineWidth = d.r;
+        bg.beginPath();
+        bg.moveTo(d.x, d.y);
+        bg.lineTo(d.x + dx, d.y + d.len);
+        bg.stroke();
       }
 
-      // 3. Adhered wet glass raindrops on screen surface
-      this.drawGlassRaindrops(ctx, dt);
+      // Subtle heavy-rain bottom mist
+      if (isHeavy) {
+        const mist = bg.createLinearGradient(0, this.height * 0.72, 0, this.height);
+        mist.addColorStop(0, "rgba(148, 163, 184, 0)");
+        mist.addColorStop(1, this.isDay ? "rgba(203, 213, 225, 0.22)" : "rgba(15, 23, 42, 0.28)");
+        bg.fillStyle = mist;
+        bg.fillRect(0, this.height * 0.72, this.width, this.height * 0.28);
+      }
 
-      // 4. Thunder lightning bolts + soft atmospheric flash
+      // 3. Foreground convex-lens raindrops clinging to the glass in front of the character!
+      this.drawForegroundGlassRaindrops(fg, dt);
+
+      // 4. Thunder lightning bolts + atmospheric flash
       if (this.weather === "thunder") {
         if (t >= this.nextLightningAt) {
           this.spawnLightningBolt();
@@ -834,27 +990,27 @@ export class AmbientCanvas {
             this.activeBolt = null;
           } else {
             const a = Math.min(1, b.life / 0.14);
-            ctx.save();
-            ctx.strokeStyle = `rgba(238, 242, 255, ${(a * 0.9).toFixed(3)})`;
-            ctx.shadowColor = "rgba(165, 180, 252, 0.95)";
-            ctx.shadowBlur = 14;
-            ctx.lineWidth = 2.2;
-            ctx.beginPath();
-            b.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-            ctx.stroke();
+            bg.save();
+            bg.strokeStyle = `rgba(238, 242, 255, ${(a * 0.9).toFixed(3)})`;
+            bg.shadowColor = "rgba(165, 180, 252, 0.95)";
+            bg.shadowBlur = 14;
+            bg.lineWidth = 2.2;
+            bg.beginPath();
+            b.points.forEach((pt, idx) => (idx === 0 ? bg.moveTo(pt.x, pt.y) : bg.lineTo(pt.x, pt.y)));
+            bg.stroke();
 
-            ctx.lineWidth = 1.1;
+            bg.lineWidth = 1.1;
             for (const br of b.branches) {
-              ctx.beginPath();
-              br.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-              ctx.stroke();
+              bg.beginPath();
+              br.forEach((pt, idx) => (idx === 0 ? bg.moveTo(pt.x, pt.y) : bg.lineTo(pt.x, pt.y)));
+              bg.stroke();
             }
-            ctx.restore();
+            bg.restore();
           }
         }
         if (this.lightningAlpha > 0.005) {
-          ctx.fillStyle = `rgba(224, 231, 255, ${this.lightningAlpha.toFixed(3)})`;
-          ctx.fillRect(0, 0, this.width, this.height);
+          fg.fillStyle = `rgba(224, 231, 255, ${(this.lightningAlpha * 0.75).toFixed(3)})`;
+          fg.fillRect(0, 0, this.width, this.height);
           this.lightningAlpha *= Math.pow(0.03, dt);
         }
       }

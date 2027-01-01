@@ -25,7 +25,9 @@ export type WeatherEffectMode =
   | "clear"
   | "cloudy"
   | "rain"
+  | "heavy_rain"
   | "snow"
+  | "heavy_snow"
   | "thunder"
   | "off";
 
@@ -71,6 +73,7 @@ export interface AppSettings {
   offsetY: number;
   trackPointer: boolean;
   eyeAutoGaze: boolean;
+  wakeReactionEnabled: boolean;
   theme: BackgroundThemeId;
   dayNightMode: DayNightMode;
   particlesEnabled: boolean;

@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   offsetY: -125,
   trackPointer: true,
   eyeAutoGaze: false,
+  wakeReactionEnabled: true,
   theme: "auto",
   dayNightMode: "auto",
   particlesEnabled: true,
@@ -57,8 +58,10 @@ const WEATHER_OPTIONS: Array<{ id: WeatherEffectMode; icon: string; label: strin
   { id: "auto", icon: "📍", label: "現在地" },
   { id: "clear", icon: "☀️", label: "晴れ" },
   { id: "cloudy", icon: "☁️", label: "くもり" },
-  { id: "rain", icon: "🌧️", label: "雨" },
+  { id: "rain", icon: "🌦️", label: "雨" },
+  { id: "heavy_rain", icon: "🌧️", label: "大雨" },
   { id: "snow", icon: "❄️", label: "雪" },
+  { id: "heavy_snow", icon: "🌨️", label: "大雪" },
   { id: "thunder", icon: "⚡", label: "雷雨" },
   { id: "off", icon: "🚫", label: "OFF" },
 ];
@@ -185,10 +188,14 @@ function getTimeGreeting(hour: number): string {
 
 function getWeatherGreeting(effect: ResolvedWeatherEffect): string | null {
   switch (effect) {
+    case "heavy_snow":
+      return "すごい大雪ですね🌨️ 足元に気をつけて暖かくしてくださいね！";
     case "snow":
       return "雪が降っていますね❄️ 暖かくしてくださいね！";
+    case "heavy_rain":
+      return "強い大雨ですね🌧️ 外出のときは濡れないよう気をつけて！";
     case "rain":
-      return "雨の日ですね☔ 濡れないように気をつけて！";
+      return "雨が降っていますね☔ 傘を忘れずに！";
     case "thunder":
       return "雷雨みたいですね⚡ 安全な場所でお過ごしください！";
     case "clear":
@@ -205,9 +212,13 @@ function getWeatherIcon(effect: ResolvedWeatherEffect): string {
     case "cloudy":
       return "☁️";
     case "rain":
+      return "🌦️";
+    case "heavy_rain":
       return "🌧️";
     case "snow":
       return "❄️";
+    case "heavy_snow":
+      return "🌨️";
     case "thunder":
       return "⚡";
     default:
@@ -277,10 +288,16 @@ class LuminaApp {
   private ambient!: AmbientCanvas;
   private bubbleTimer: number | null = null;
   private lastTapTime = 0;
+  private lastWakeTime = 0;
+  private wakeCount = 0;
 
   public async init(): Promise<void> {
     this.renderShell();
-    this.ambient = new AmbientCanvas(this.shell.querySelector(".ambient-canvas") as HTMLCanvasElement);
+    this.ambient = new AmbientCanvas(
+      this.shell.querySelector(".ambient-canvas") as HTMLCanvasElement,
+      this.shell.querySelector(".rain-glass-canvas") as HTMLCanvasElement,
+      () => this.avatarHostEl.querySelector("canvas")
+    );
     this.avatar = new UnifiedAvatarController(this.avatarHostEl);
 
     (["female", "male", "eye"] as CharacterId[]).forEach((id) => {
@@ -372,19 +389,14 @@ class LuminaApp {
     };
 
     window.__luminaWake = () => {
-      this.avatar.setExpression("happy", 2400);
-      if (this.settings.character === "female") {
-        this.avatar.playPose("glint");
-      } else if (this.settings.character === "eye") {
-        this.avatar.playPose("blink");
-      } else {
-        this.avatar.playPose("bye");
-      }
-      const weatherLine = getWeatherGreeting(this.getActiveWeatherEffect());
-      if (weatherLine) {
-        this.showBubble(weatherLine, 3200);
-      }
+      this.triggerWakeReaction(false);
     };
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        this.triggerWakeReaction(false);
+      }
+    });
 
     // Refresh auto weather if coordinates were saved
     if (this.settings.weatherMode === "auto") {
@@ -417,10 +429,83 @@ class LuminaApp {
     }
   }
 
+  private triggerWakeReaction(force = false): void {
+    if (!force && !this.settings.wakeReactionEnabled) return;
+    const now = Date.now();
+    if (!force && now - this.lastWakeTime < 2500) return;
+    this.lastWakeTime = now;
+    this.wakeCount += 1;
+
+    const charId = this.settings.character;
+    const hour = new Date().getHours();
+    const activeWeather = this.getActiveWeatherEffect();
+
+    // Expressive motion on screen wake-up
+    if (charId === "female") {
+      const mod = this.wakeCount % 3;
+      if (mod === 0) {
+        this.avatar.playPose("bye");
+      } else if (mod === 1) {
+        this.avatar.setExpression("happy", 2600);
+        this.avatar.playPose("glint");
+      } else {
+        this.avatar.playPose("receive_light");
+      }
+    } else if (charId === "male") {
+      const mod = this.wakeCount % 3;
+      if (mod === 0) {
+        this.avatar.playPose("bye");
+      } else if (mod === 1) {
+        this.avatar.playPose("ganbatte");
+      } else {
+        this.avatar.setExpression("happy", 2600);
+      }
+    } else {
+      this.avatar.setExpression("happy", 2400);
+      this.avatar.playPose("blink");
+    }
+
+    const weatherLine = getWeatherGreeting(activeWeather);
+    let line: string;
+    if (weatherLine && this.wakeCount % 2 === 1) {
+      line = weatherLine;
+    } else if (hour >= 5 && hour < 11) {
+      line =
+        charId === "male"
+          ? "おはよう！今日もいい一日にしようぜ。"
+          : charId === "eye"
+            ? "あ、おはよう…今日もちゃんと見てるよ。"
+            : "おはようございます！今日も素敵な一日にしましょうね♪";
+    } else if (hour >= 11 && hour < 17) {
+      line =
+        charId === "male"
+          ? "お疲れ！午後もマイペースにいこうな。"
+          : charId === "eye"
+            ? "あ、画面ついた！ちょっと休憩する？"
+            : "おかえりなさい！少しひと息つきましょうか♪";
+    } else if (hour >= 17 && hour < 22) {
+      line =
+        charId === "male"
+          ? "今日も一日お疲れさま！"
+          : charId === "eye"
+            ? "おかえり…今日もお疲れさま。"
+            : "今日もお疲れさまです！ゆっくり休んでくださいね♪";
+    } else {
+      line =
+        charId === "male"
+          ? "遅くまでお疲れだな。無理しすぎんなよ。"
+          : charId === "eye"
+            ? "夜更かしさんだね…ぼくも起きてるよ🌙"
+            : "静かな夜ですね🌙 あまり無理しないでくださいね。";
+    }
+
+    this.showBubble(line, 3400);
+  }
+
   private renderShell(): void {
     const root = document.getElementById("app")!;
     root.innerHTML = `
-      <div class="wallpaper-shell" data-theme="midnight" data-surface="dark" data-weather="off">
+      <div class="wallpaper-shell" data-theme="midnight" data-surface="dark" data-weather="off" data-time="night">
         <div class="custom-bg-scrim"></div>
         <div class="lockscreen-top-scrim"></div>
         <div class="weather-tint"></div>
@@ -440,57 +525,57 @@ class LuminaApp {
             <svg class="bust-frame-svg" viewBox="0 0 400 480" preserveAspectRatio="none" aria-hidden="true">
               <defs>
                 <clipPath id="bust-arc-clip" clipPathUnits="objectBoundingBox">
-                  <path d="M 0,0 L 1,0 L 1,0.885 Q 0.5,1.02 0,0.885 Z" />
+                  <path d="M 0,0 L 1,0 L 1,0.85 L 0.815,0.85 Q 0.5,1.1167 0.185,0.85 L 0,0.85 Z" />
                 </clipPath>
                 <linearGradient id="brooch-gold" x1="0%" y1="0%" x2="100%" y2="0%">
                   <stop offset="0%" stop-color="rgba(255,255,255,0)" />
-                  <stop offset="16%" stop-color="rgba(248,236,204,0.85)" />
+                  <stop offset="14%" stop-color="rgba(248,236,204,0.88)" />
                   <stop offset="50%" stop-color="rgba(255,252,240,0.98)" />
-                  <stop offset="84%" stop-color="rgba(248,236,204,0.85)" />
+                  <stop offset="86%" stop-color="rgba(248,236,204,0.88)" />
                   <stop offset="100%" stop-color="rgba(255,255,255,0)" />
                 </linearGradient>
                 <linearGradient id="brooch-inner" x1="0%" y1="0%" x2="100%" y2="0%">
                   <stop offset="0%" stop-color="rgba(255,255,255,0)" />
-                  <stop offset="22%" stop-color="rgba(226,232,240,0.55)" />
-                  <stop offset="50%" stop-color="rgba(255,255,255,0.88)" />
-                  <stop offset="78%" stop-color="rgba(226,232,240,0.55)" />
+                  <stop offset="18%" stop-color="rgba(226,232,240,0.6)" />
+                  <stop offset="50%" stop-color="rgba(255,255,255,0.92)" />
+                  <stop offset="82%" stop-color="rgba(226,232,240,0.6)" />
                   <stop offset="100%" stop-color="rgba(255,255,255,0)" />
                 </linearGradient>
-                <filter id="brooch-glow" x="-10%" y="-20%" width="120%" height="140%">
-                  <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(15,23,42,0.32)" />
+                <filter id="brooch-glow" x="-12%" y="-20%" width="124%" height="145%">
+                  <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(15,23,42,0.34)" />
                 </filter>
               </defs>
 
-              <!-- Brooch style: elegant double curved rim + center starlight clasp -->
+              <!-- Brooch style: deeper curved rim matched to character bust width + starlight clasp -->
               <g class="frame-brooch-only" filter="url(#brooch-glow)">
                 <path
-                  d="M 28,427 Q 200,486 372,427"
+                  d="M 74,408 Q 200,536 326,408"
                   fill="none"
                   stroke="url(#brooch-gold)"
                   stroke-width="4.2"
                   stroke-linecap="round"
                 />
                 <path
-                  d="M 52,438 Q 200,491 348,438"
+                  d="M 94,418 Q 200,530 306,418"
                   fill="none"
                   stroke="url(#brooch-inner)"
                   stroke-width="1.5"
                   stroke-linecap="round"
                 />
-                <circle cx="132" cy="452" r="2.2" fill="rgba(255,252,240,0.85)" />
-                <circle cx="268" cy="452" r="2.2" fill="rgba(255,252,240,0.85)" />
+                <circle cx="140" cy="456" r="2.2" fill="rgba(255,252,240,0.88)" />
+                <circle cx="260" cy="456" r="2.2" fill="rgba(255,252,240,0.88)" />
                 <path
-                  d="M 200,449 L 204.5,456.5 L 212,461 L 204.5,465.5 L 200,473 L 195.5,465.5 L 188,461 L 195.5,456.5 Z"
+                  d="M 200,460 L 204.5,467.5 L 212,472 L 204.5,476.5 L 200,484 L 195.5,476.5 L 188,472 L 195.5,467.5 Z"
                   fill="#fffdf5"
-                  stroke="rgba(217,199,154,0.9)"
+                  stroke="rgba(217,199,154,0.92)"
                   stroke-width="1"
                 />
               </g>
 
-              <!-- Simple curve style: clean minimal curved arc -->
+              <!-- Simple curve style: clean minimal deeper curved arc matched to character bust width -->
               <g class="frame-curve-only" filter="url(#brooch-glow)">
                 <path
-                  d="M 32,428 Q 200,485 368,428"
+                  d="M 76,409 Q 200,535 324,409"
                   fill="none"
                   stroke="url(#brooch-inner)"
                   stroke-width="2.6"
@@ -500,6 +585,8 @@ class LuminaApp {
             </svg>
           </div>
         </main>
+
+        <canvas class="rain-glass-canvas" aria-hidden="true"></canvas>
 
         <div class="hud-dock">
           <div class="action-strip" aria-label="キャラクターモーション"></div>
@@ -912,6 +999,10 @@ class LuminaApp {
         </div>
 
         <label class="toggle-row">
+          <span>画面点灯時のリアクション（挨拶＆モーション）</span>
+          <input type="checkbox" ${s.wakeReactionEnabled ? "checked" : ""} data-toggle="wakeReactionEnabled" />
+        </label>
+        <label class="toggle-row">
           <span>ポインター・指への視線追従</span>
           <input type="checkbox" ${s.trackPointer ? "checked" : ""} data-toggle="trackPointer" />
         </label>
@@ -935,6 +1026,7 @@ class LuminaApp {
         </label>
         <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:8px;">
           <button type="button" class="small-btn" data-action="enter-lock-preview">🔒 ロック画面プレビュー</button>
+          <button type="button" class="small-btn" data-action="test-wake-reaction">⚡ 点灯リアクションを試す</button>
           <button type="button" class="small-btn" data-action="toggle-fullscreen">全画面表示</button>
         </div>
       </div>
@@ -1188,6 +1280,9 @@ class LuminaApp {
         }
       } else if (action === "fetch-location-weather") {
         this.requestCurrentLocationWeather();
+      } else if (action === "test-wake-reaction") {
+        this.setDrawers(false, false);
+        this.triggerWakeReaction(true);
       } else if (action === "save-api-key") {
         const input = this.settingsBodyEl.querySelector<HTMLInputElement>(".api-key-input");
         if (input) {
@@ -1342,7 +1437,9 @@ class LuminaApp {
       const input = e.target as HTMLInputElement;
       const key = input.dataset.toggle;
       if (!key) return;
-      if (key === "trackPointer") {
+      if (key === "wakeReactionEnabled") {
+        this.settings.wakeReactionEnabled = input.checked;
+      } else if (key === "trackPointer") {
         this.settings.trackPointer = input.checked;
         this.avatar.setTrackPointer(input.checked);
       } else if (key === "eyeAutoGaze") {
