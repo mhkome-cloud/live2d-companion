@@ -1199,17 +1199,17 @@ export class AmbientCanvas {
     const y = d.y + offsetY;
     const m = d.slideMorph; // 0..1 smooth easing
 
-    const topH = ry * (0.96 * d.topFullness + m * 0.28);
-    const botH = ry * (1.02 * d.bottomBulge + m * 0.08);
+    const topH = ry * (0.96 * d.topFullness + m * 0.24);
+    const botH = ry * (1.06 * d.bottomBulge + m * 0.18);
     const sideW = rx * d.lobeWidth;
-    const upperCtrlX = sideW * (0.86 * d.topFullness - m * 0.26);
-    // Push widest bulge lower and tighten bottom radius as drop slides (gravity accumulation)
-    const widestY = botH * (0.16 + m * 0.26);
-    const sideAnchorY = botH * (0.72 + m * 0.08);
-    const botCtrlX = sideW * (0.58 + m * 0.16);
-    const botCtrlY = botH * (1.05 + m * 0.04);
+    const upperCtrlX = sideW * (0.86 * d.topFullness - m * 0.24);
+    // Smooth obtuse transition from sides into a gently drooping, hanging bottom belly
+    const widestY = botH * (0.08 + m * 0.16);
+    const sideAnchorY = botH * (0.52 + m * 0.06);
+    const botCtrlX = sideW * (0.46 - m * 0.08);
+    const botCtrlY = botH * (1.12 + m * 0.12);
 
-    const wobble = Math.sin(d.y * 0.06 + d.wobblePhase) * rx * 0.1 * m;
+    const wobble = Math.sin(d.y * 0.06 + d.wobblePhase) * rx * 0.09 * m;
     const asym = d.skewX * rx;
     const topLean = asym * (1 - m * 0.4) - wobble * 0.45;
     const rightScale = 1 + d.skewX * 0.35;
@@ -1219,10 +1219,10 @@ export class AmbientCanvas {
     ctx.moveTo(x + topLean, y - topH);
     ctx.bezierCurveTo(
       x + upperCtrlX * rightScale + wobble * 0.25,
-      y - topH * (0.84 - m * 0.3),
-      x + sideW * (1.04 + m * 0.06) * rightScale + wobble,
+      y - topH * (0.84 - m * 0.28),
+      x + sideW * (1.02 + m * 0.03) * rightScale + wobble,
       y + widestY,
-      x + sideW * (0.88 + m * 0.04) * rightScale + wobble * 0.5,
+      x + sideW * (0.84 - m * 0.04) * rightScale + wobble * 0.5,
       y + sideAnchorY
     );
     ctx.bezierCurveTo(
@@ -1230,14 +1230,14 @@ export class AmbientCanvas {
       y + botCtrlY,
       x - botCtrlX * leftScale + wobble * 0.2,
       y + botCtrlY,
-      x - sideW * (0.88 + m * 0.04) * leftScale + wobble * 0.5,
+      x - sideW * (0.84 - m * 0.04) * leftScale + wobble * 0.5,
       y + sideAnchorY
     );
     ctx.bezierCurveTo(
-      x - sideW * (1.04 + m * 0.06) * leftScale + wobble,
+      x - sideW * (1.02 + m * 0.03) * leftScale + wobble,
       y + widestY,
       x - upperCtrlX * leftScale + wobble * 0.25,
-      y - topH * (0.84 - m * 0.3),
+      y - topH * (0.84 - m * 0.28),
       x + topLean,
       y - topH
     );
