@@ -16,6 +16,26 @@ export type ClockStyle = "large" | "compact" | "hidden";
 
 export type CropMode = "bust" | "full";
 
+export type WeatherEffectMode =
+  | "auto"
+  | "clear"
+  | "cloudy"
+  | "rain"
+  | "snow"
+  | "thunder"
+  | "off";
+
+export type ResolvedWeatherEffect = Exclude<WeatherEffectMode, "auto">;
+
+export interface WeatherState {
+  effect: ResolvedWeatherEffect;
+  temperatureC: number | null;
+  weatherCode: number | null;
+  isDay: boolean;
+  label: string;
+  updatedAt: number;
+}
+
 export type CompanionExpression =
   | "normal"
   | "happy"
@@ -42,11 +62,16 @@ export interface AppSettings {
   cropMode: CropMode;
   flipX: boolean;
   scale: number;
+  offsetX: number;
   offsetY: number;
   trackPointer: boolean;
   eyeAutoGaze: boolean;
   theme: BackgroundThemeId;
   particlesEnabled: boolean;
+  weatherMode: WeatherEffectMode;
+  weatherLat: number | null;
+  weatherLon: number | null;
+  weatherPlaceLabel: string;
   clockStyle: ClockStyle;
   customBgDataUrl: string | null;
   geminiApiKey: string;

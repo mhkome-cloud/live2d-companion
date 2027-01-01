@@ -90,13 +90,51 @@ body,
   opacity: 1;
 }
 
+/* Subtle top contrast scrim so Android lock-screen white text stays legible on light themes */
+.lockscreen-top-scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 44dvh;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.34) 0%, rgba(15, 23, 42, 0.14) 55%, rgba(15, 23, 42, 0) 100%);
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+.wallpaper-shell[data-surface="light"] .lockscreen-top-scrim {
+  opacity: 1;
+}
+
+/* Subtle atmospheric tint driven by active weather effect */
+.weather-tint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: background 0.8s ease;
+}
+.wallpaper-shell[data-weather="rain"] .weather-tint {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.34) 0%, rgba(30, 58, 138, 0.18) 100%);
+}
+.wallpaper-shell[data-weather="thunder"] .weather-tint {
+  background: linear-gradient(180deg, rgba(2, 6, 23, 0.5) 0%, rgba(30, 27, 75, 0.28) 100%);
+}
+.wallpaper-shell[data-weather="snow"] .weather-tint {
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.22) 0%, rgba(186, 230, 253, 0.12) 100%);
+}
+.wallpaper-shell[data-weather="cloudy"] .weather-tint {
+  background: linear-gradient(180deg, rgba(51, 65, 85, 0.22) 0%, rgba(148, 163, 184, 0.08) 100%);
+}
+
 .ambient-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 1;
+  z-index: 2;
 }
 
 /* Clock Overlay */
@@ -168,7 +206,7 @@ body,
   display: none;
 }
 
-/* Speech Bubble */
+/* Speech Bubble (placed in lock-screen safe middle zone) */
 .speech-bubble {
   position: absolute;
   left: 50%;
@@ -207,9 +245,11 @@ body,
   transform: translate(-50%, 0) scale(1);
 }
 
-.wallpaper-shell.clock-compact .speech-bubble,
-.wallpaper-shell.clock-hidden .speech-bubble {
+.wallpaper-shell.clock-compact .speech-bubble {
   top: calc(env(safe-area-inset-top, 0px) + 64px);
+}
+.wallpaper-shell.clock-hidden .speech-bubble {
+  top: 33dvh;
 }
 
 /* Live2D Stage */
@@ -796,83 +836,195 @@ body,
   display: none;
 }
 
-/* Mock Smartphone Home Screen Preview Overlay */
-.mock-home-overlay {
+/* Weather & Layout Preset Grids */
+.weather-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.weather-chip {
+  padding: 8px 4px;
+  border-radius: 12px;
+  border: 1.5px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.weather-chip.active {
+  border-color: var(--accent);
+  background: rgba(99, 102, 241, 0.24);
+}
+
+.weather-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--glass-border);
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+}
+
+.preset-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.preset-btn {
+  padding: 8px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.preset-btn:active {
+  transform: scale(0.96);
+}
+
+/* Android Lock-Screen Simulator Overlay */
+.mock-lock-overlay {
   position: fixed;
   inset: 0;
   z-index: 9;
   pointer-events: none;
   display: none;
   flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 0 22px calc(env(safe-area-inset-bottom, 0px) + 22px);
-  gap: 18px;
+  justify-content: space-between;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 22px calc(env(safe-area-inset-bottom, 0px) + 22px);
 }
 
-.wallpaper-shell.home-preview .mock-home-overlay {
+.wallpaper-shell.lock-preview .mock-lock-overlay {
   display: flex;
 }
 
-.mock-search-bar {
-  width: min(92vw, 370px);
-  height: 44px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+.mock-lock-top {
   display: flex;
-  align-items: center;
-  padding: 0 18px;
-  color: rgba(255, 255, 255, 0.85);
-  font-size: 0.82rem;
-  letter-spacing: 0.02em;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.mock-dock-row {
-  width: min(92vw, 370px);
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  justify-items: center;
+.mock-status-bar {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 
-.mock-app-icon {
+.mock-lock-widget {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.mock-lock-clock-big {
+  font-family: var(--font-clock);
+  font-size: 3.1rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.mock-lock-date-weather {
+  font-size: 0.9rem;
+  font-weight: 600;
+  opacity: 0.95;
+}
+
+.mock-lock-forecast {
+  font-size: 0.78rem;
+  opacity: 0.85;
+}
+
+.mock-lock-bottom {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 24px;
 }
 
-.mock-app-glyph {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.24);
-  border: 1px solid rgba(255, 255, 255, 0.32);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+.mock-fingerprint {
+  position: fixed;
+  left: 50%;
+  bottom: 18.5dvh;
+  transform: translateX(-50%);
+  width: 68px;
+  height: 68px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.76);
+  border: 2px dashed rgba(255, 255, 255, 0.72);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 1.45rem;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.mock-fingerprint-label {
+  position: absolute;
+  bottom: -22px;
+  white-space: nowrap;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(15, 23, 42, 0.72);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.mock-lock-shortcuts {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mock-shortcut-circle {
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   display: grid;
   place-items: center;
-  font-size: 1.35rem;
+  font-size: 1.15rem;
 }
 
-.mock-app-label {
-  font-size: 0.68rem;
-  color: rgba(255, 255, 255, 0.9);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-}
-
-.exit-home-preview-btn {
+.exit-lock-preview-btn {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  top: calc(env(safe-area-inset-top, 0px) + 42px);
   right: 14px;
   z-index: 15;
   padding: 7px 13px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(15, 23, 42, 0.66);
+  background: rgba(15, 23, 42, 0.74);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   color: #ffffff;
@@ -883,13 +1035,13 @@ body,
   display: none;
 }
 
-.wallpaper-shell.home-preview .exit-home-preview-btn {
+.wallpaper-shell.lock-preview .exit-lock-preview-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.wallpaper-shell.native-wallpaper .mock-home-overlay,
-.wallpaper-shell.native-wallpaper .exit-home-preview-btn {
+.wallpaper-shell.native-wallpaper .mock-lock-overlay,
+.wallpaper-shell.native-wallpaper .exit-lock-preview-btn {
   display: none !important;
 }

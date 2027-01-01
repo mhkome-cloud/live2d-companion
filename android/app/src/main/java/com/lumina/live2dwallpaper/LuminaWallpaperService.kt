@@ -80,6 +80,9 @@ class LuminaWallpaperService : WallpaperService() {
                     wv.onResume()
                     wv.resumeTimers()
                     applySavedSettingsToWebView()
+                    if (pageLoaded) {
+                        wv.evaluateJavascript("window.__luminaWake && window.__luminaWake();", null)
+                    }
                 } else {
                     wv.onPause()
                 }

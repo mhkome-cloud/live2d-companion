@@ -349,6 +349,47 @@ app.get("/api/status", (_req, res) => {
   });
 });
 
+function mapWmoCodeToEffect(code) {
+  if (code === 0 || code === 1) return { effect: "clear", label: "晴れ" };
+  if (code === 2 || code === 3 || code === 45 || code === 48) return { effect: "cloudy", label: "くもり" };
+  if (code >= 71 && code <= 77) return { effect: "snow", label: "雪" };
+  if (code === 85 || code === 86) return { effect: "snow", label: "雪" };
+  if (code >= 95 && code <= 99) return { effect: "thunder", label: "雷雨" };
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { effect: "rain", label: "雨" };
+  return { effect: "cloudy", label: "くもり" };
+}
+
+app.get("/api/weather", async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lon = Number(req.query.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return res.status(400).json({ error: "有効な緯度・経度を指定してください。" });
+  }
+
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&timezone=auto`;
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) {
+      throw new Error(`Open-Meteo HTTP ${response.status}`);
+    }
+    const data = await response.json();
+    const current = data?.current || {};
+    const code = typeof current.weather_code === "number" ? current.weather_code : 0;
+    const mapped = mapWmoCodeToEffect(code);
+    return res.json({
+      effect: mapped.effect,
+      label: mapped.label,
+      weatherCode: code,
+      temperatureC: typeof current.temperature_2m === "number" ? Math.round(current.temperature_2m) : null,
+      isDay: current.is_day !== 0,
+      updatedAt: Date.now(),
+    });
+  } catch (err) {
+    console.warn("Weather fetch failed:", err?.message || err);
+    return res.status(502).json({ error: "天気情報の取得に失敗しました。" });
+  }
+});
+
 app.post("/api/chat", async (req, res) => {
   const { message, character = "female", previousInteractionId, clientHour } = req.body || {};
   const userMessage = typeof message === "string" ? message.trim() : "";

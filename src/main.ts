@@ -11,21 +11,29 @@ import type {
   CompanionPose,
   CropMode,
   ResolvedThemeId,
+  ResolvedWeatherEffect,
+  WeatherEffectMode,
+  WeatherState,
 } from "./types";
 
-const STORAGE_KEY = "lumina_live2d_settings_v1";
+const STORAGE_KEY = "lumina_live2d_settings_v2";
 
 const DEFAULT_SETTINGS: AppSettings = {
   character: "female",
   cropMode: "bust",
   flipX: false,
-  scale: 1,
-  offsetY: 0,
+  scale: 0.9,
+  offsetX: 0,
+  offsetY: -125,
   trackPointer: true,
   eyeAutoGaze: false,
   theme: "auto",
   particlesEnabled: true,
-  clockStyle: "large",
+  weatherMode: "auto",
+  weatherLat: null,
+  weatherLon: null,
+  weatherPlaceLabel: "",
+  clockStyle: "hidden",
   customBgDataUrl: null,
   geminiApiKey: "",
 };
@@ -41,6 +49,25 @@ const THEME_SWATCHES: Array<{ id: BackgroundThemeId; label: string; preview: str
   { id: "custom", label: "写真", preview: "linear-gradient(135deg,#475569,#94a3b8)" },
 ];
 
+const WEATHER_OPTIONS: Array<{ id: WeatherEffectMode; icon: string; label: string }> = [
+  { id: "auto", icon: "📍", label: "現在地" },
+  { id: "clear", icon: "☀️", label: "晴れ" },
+  { id: "cloudy", icon: "☁️", label: "くもり" },
+  { id: "rain", icon: "🌧️", label: "雨" },
+  { id: "snow", icon: "❄️", label: "雪" },
+  { id: "thunder", icon: "⚡", label: "雷雨" },
+  { id: "off", icon: "🚫", label: "OFF" },
+];
+
+const LAYOUT_PRESETS: Record<
+  string,
+  { label: string; scale: number; offsetX: number; offsetY: number; cropMode: CropMode }
+> = {
+  above_fp: { label: "指紋の上（標準）", scale: 0.9, offsetX: 0, offsetY: -125, cropMode: "bust" },
+  corner_right: { label: "右下ひょっこり", scale: 0.85, offsetX: 85, offsetY: -25, cropMode: "bust" },
+  full_center: { label: "全身（指紋の上）", scale: 0.85, offsetX: 0, offsetY: -110, cropMode: "full" },
+};
+
 const QUICK_REPLIES = ["おはよう！", "応援して！", "ちょっと疲れた", "光を飛ばして", "今何時？", "バイバイ"];
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -54,6 +81,7 @@ declare global {
     };
     __luminaApplyConfig?: (json: string) => void;
     __luminaTouch?: (type: "down" | "move" | "tap" | "doubletap", nx: number, ny: number) => void;
+    __luminaWake?: () => void;
   }
 }
 
@@ -67,6 +95,8 @@ function parseQueryOverrides(): Partial<AppSettings> {
   if (ch === "female" || ch === "male" || ch === "eye") overrides.character = ch;
   const theme = params.get("theme") as BackgroundThemeId | null;
   if (theme && THEME_SWATCHES.some((t) => t.id === theme)) overrides.theme = theme;
+  const weather = params.get("weather") as WeatherEffectMode | null;
+  if (weather && WEATHER_OPTIONS.some((w) => w.id === weather)) overrides.weatherMode = weather;
   const clock = params.get("clock");
   if (clock === "large" || clock === "compact" || clock === "hidden") overrides.clockStyle = clock;
   const crop = params.get("crop");
@@ -139,6 +169,38 @@ function getTimeGreeting(hour: number): string {
   return "静かな夜ですね";
 }
 
+function getWeatherGreeting(effect: ResolvedWeatherEffect): string | null {
+  switch (effect) {
+    case "snow":
+      return "雪が降っていますね❄️ 暖かくしてくださいね！";
+    case "rain":
+      return "雨の日ですね☔ 濡れないように気をつけて！";
+    case "thunder":
+      return "雷雨みたいですね⚡ 安全な場所でお過ごしください！";
+    case "clear":
+      return "いいお天気ですね☀️ 素敵な一日になりますように！";
+    default:
+      return null;
+  }
+}
+
+function getWeatherIcon(effect: ResolvedWeatherEffect): string {
+  switch (effect) {
+    case "clear":
+      return "☀️";
+    case "cloudy":
+      return "☁️";
+    case "rain":
+      return "🌧️";
+    case "snow":
+      return "❄️";
+    case "thunder":
+      return "⚡";
+    default:
+      return "✨";
+  }
+}
+
 function escapeHtml(str: string): string {
   return str
     .replace(/&/g, "&amp;")
@@ -154,6 +216,15 @@ class LuminaApp {
   private chatOpen = false;
   private settingsOpen = false;
   private isSending = false;
+  private weatherFetching = false;
+  private weatherState: WeatherState = {
+    effect: "off",
+    temperatureC: null,
+    weatherCode: null,
+    isDay: new Date().getHours() >= 6 && new Date().getHours() < 18,
+    label: "未取得",
+    updatedAt: 0,
+  };
   private interactionIds: Record<CharacterId, string | null> = {
     female: null,
     male: null,
@@ -170,6 +241,8 @@ class LuminaApp {
   private clockTimeEl!: HTMLElement;
   private clockDateEl!: HTMLElement;
   private clockStatusEl!: HTMLElement;
+  private mockLockClockEl!: HTMLElement;
+  private mockLockDateEl!: HTMLElement;
   private bubbleEl!: HTMLElement;
   private stageEl!: HTMLElement;
   private actionStripEl!: HTMLElement;
@@ -195,7 +268,6 @@ class LuminaApp {
     this.ambient = new AmbientCanvas(this.shell.querySelector(".ambient-canvas") as HTMLCanvasElement);
     this.avatar = new UnifiedAvatarController(this.stageEl);
 
-    // Seed initial greeting per character
     (["female", "male", "eye"] as CharacterId[]).forEach((id) => {
       this.messages[id] = [
         {
@@ -209,6 +281,7 @@ class LuminaApp {
     });
 
     this.applyTheme();
+    this.applyWeatherVisuals();
     this.applyClockStyle();
     this.mountCurrentAvatar();
     this.renderActionStrip();
@@ -220,12 +293,12 @@ class LuminaApp {
     const params = new URLSearchParams(window.location.search);
     const isWallpaperParam = params.get("wallpaper") === "1";
     const isNativeWallpaper = params.get("native") === "1";
-    const isHomePreview = params.get("preview") === "home";
-    if (isWallpaperParam || isNativeWallpaper || isHomePreview) {
+    const isLockPreview = params.get("preview") === "lock" || params.get("preview") === "home";
+    if (isWallpaperParam || isNativeWallpaper || isLockPreview) {
       this.setWallpaperOnly(true);
     }
-    if (isHomePreview && !isNativeWallpaper) {
-      this.shell.classList.add("home-preview");
+    if (isLockPreview && !isNativeWallpaper) {
+      this.shell.classList.add("lock-preview");
     }
     if (isNativeWallpaper) {
       this.shell.classList.add("native-wallpaper");
@@ -235,9 +308,21 @@ class LuminaApp {
       try {
         const incoming = JSON.parse(json) as Partial<AppSettings>;
         const prevChar = this.settings.character;
+        const prevWeatherMode = this.settings.weatherMode;
+        const prevLat = this.settings.weatherLat;
+        const prevLon = this.settings.weatherLon;
         this.settings = { ...DEFAULT_SETTINGS, ...this.settings, ...incoming };
         this.applyTheme();
         this.applyClockStyle();
+        this.applyWeatherVisuals();
+        if (
+          this.settings.weatherMode === "auto" &&
+          (prevWeatherMode !== "auto" ||
+            prevLat !== this.settings.weatherLat ||
+            prevLon !== this.settings.weatherLon)
+        ) {
+          void this.refreshAutoWeather();
+        }
         if (prevChar !== this.settings.character) {
           this.mountCurrentAvatar();
           this.renderActionStrip();
@@ -270,7 +355,31 @@ class LuminaApp {
       }
     };
 
-    // Check server Gemini status (skip in native offline wallpaper service)
+    window.__luminaWake = () => {
+      this.avatar.setExpression("happy", 2400);
+      if (this.settings.character === "female") {
+        this.avatar.playPose("glint");
+      } else if (this.settings.character === "eye") {
+        this.avatar.playPose("blink");
+      } else {
+        this.avatar.playPose("bye");
+      }
+      const weatherLine = getWeatherGreeting(this.getActiveWeatherEffect());
+      if (weatherLine) {
+        this.showBubble(weatherLine, 3200);
+      }
+    };
+
+    // Refresh auto weather if coordinates were saved
+    if (this.settings.weatherMode === "auto") {
+      void this.refreshAutoWeather();
+    }
+    window.setInterval(() => {
+      if (this.settings.weatherMode === "auto" && this.settings.weatherLat !== null) {
+        void this.refreshAutoWeather();
+      }
+    }, 20 * 60 * 1000);
+
     if (!isNativeWallpaper) {
       try {
         const res = await fetch(`${API_BASE}/api/status`);
@@ -284,9 +393,9 @@ class LuminaApp {
       }
     }
 
-    if (!isNativeWallpaper) {
+    if (!isNativeWallpaper && !isLockPreview) {
       window.setTimeout(() => {
-        this.showBubble(CHARACTER_META[this.settings.character].greeting, 4200);
+        this.showBubble(CHARACTER_META[this.settings.character].greeting, 4000);
         this.avatar.playPose("bye");
       }, 350);
     }
@@ -295,8 +404,10 @@ class LuminaApp {
   private renderShell(): void {
     const root = document.getElementById("app")!;
     root.innerHTML = `
-      <div class="wallpaper-shell" data-theme="midnight" data-surface="dark">
+      <div class="wallpaper-shell" data-theme="midnight" data-surface="dark" data-weather="off">
         <div class="custom-bg-scrim"></div>
+        <div class="lockscreen-top-scrim"></div>
+        <div class="weather-tint"></div>
         <canvas class="ambient-canvas" aria-hidden="true"></canvas>
 
         <header class="clock-overlay" aria-live="polite">
@@ -322,9 +433,9 @@ class LuminaApp {
               <span class="nav-icon">💬</span>
               <span>話しかける</span>
             </button>
-            <button type="button" class="nav-btn" data-action="wallpaper-only">
-              <span class="nav-icon">📱</span>
-              <span>壁紙モード</span>
+            <button type="button" class="nav-btn" data-action="enter-lock-preview">
+              <span class="nav-icon">🔒</span>
+              <span>ロック確認</span>
             </button>
             <button type="button" class="nav-btn" data-action="open-settings">
               <span class="nav-icon">🎨</span>
@@ -337,16 +448,33 @@ class LuminaApp {
           メニュー表示
         </button>
 
-        <div class="mock-home-overlay" aria-hidden="true">
-          <div class="mock-search-bar">🔍 検索（ホーム画面プレビュー）</div>
-          <div class="mock-dock-row">
-            <div class="mock-app-icon"><span class="mock-app-glyph">📞</span><span class="mock-app-label">電話</span></div>
-            <div class="mock-app-icon"><span class="mock-app-glyph">💬</span><span class="mock-app-label">メッセージ</span></div>
-            <div class="mock-app-icon"><span class="mock-app-glyph">🌐</span><span class="mock-app-label">ブラウザ</span></div>
-            <div class="mock-app-icon"><span class="mock-app-glyph">📷</span><span class="mock-app-label">カメラ</span></div>
+        <div class="mock-lock-overlay" aria-hidden="true">
+          <div class="mock-lock-top">
+            <div class="mock-status-bar">
+              <span>KDDI · au</span>
+              <span>5G  🔋 76%</span>
+            </div>
+            <div class="mock-lock-widget">
+              <div class="mock-lock-clock-big">21:56</div>
+              <div class="mock-lock-date-weather">1月1日（金） ❄️ 0°C</div>
+              <div class="mock-lock-forecast">ロック画面プレビュー（指紋認証と時計の重なり確認）</div>
+            </div>
+          </div>
+
+          <div class="mock-fingerprint">
+            <span>👆</span>
+            <span class="mock-fingerprint-label">指紋認証位置</span>
+          </div>
+
+          <div class="mock-lock-bottom">
+            <div class="mock-lock-shortcuts">
+              <div class="mock-shortcut-circle">📷</div>
+              <div class="mock-shortcut-circle">💳</div>
+            </div>
           </div>
         </div>
-        <button type="button" class="exit-home-preview-btn" data-action="exit-home-preview">
+
+        <button type="button" class="exit-lock-preview-btn" data-action="exit-lock-preview">
           ✕ プレビュー終了
         </button>
 
@@ -373,7 +501,7 @@ class LuminaApp {
         <section class="bottom-drawer settings-drawer" aria-label="カスタマイズ">
           <div class="drawer-header">
             <div class="drawer-title-group">
-              <h2 class="drawer-title">ライブ壁紙カスタマイズ</h2>
+              <h2 class="drawer-title">ロック画面カスタマイズ</h2>
             </div>
             <button type="button" class="icon-close-btn" data-action="close-drawers" aria-label="閉じる">✕</button>
           </div>
@@ -389,6 +517,8 @@ class LuminaApp {
     this.clockTimeEl = root.querySelector(".clock-time")!;
     this.clockDateEl = root.querySelector(".clock-date")!;
     this.clockStatusEl = root.querySelector(".clock-status-pill")!;
+    this.mockLockClockEl = root.querySelector(".mock-lock-clock-big")!;
+    this.mockLockDateEl = root.querySelector(".mock-lock-date-weather")!;
     this.bubbleEl = root.querySelector(".speech-bubble")!;
     this.stageEl = root.querySelector(".avatar-stage")!;
     this.actionStripEl = root.querySelector(".action-strip")!;
@@ -403,6 +533,103 @@ class LuminaApp {
     this.settingsDrawer = root.querySelector(".settings-drawer")!;
     this.settingsBodyEl = root.querySelector(".settings-body")!;
     this.bgFileInput = root.querySelector(".bg-file-input")!;
+  }
+
+  private getActiveWeatherEffect(): ResolvedWeatherEffect {
+    if (this.settings.weatherMode === "auto") {
+      return this.weatherState.effect;
+    }
+    return this.settings.weatherMode;
+  }
+
+  private applyWeatherVisuals(): void {
+    const active = this.getActiveWeatherEffect();
+    const isDay =
+      this.settings.weatherMode === "auto"
+        ? this.weatherState.isDay
+        : new Date().getHours() >= 6 && new Date().getHours() < 18;
+    this.shell.dataset.weather = active;
+    this.ambient?.setWeather(active, isDay);
+    this.updateMockLockHeader();
+  }
+
+  private updateMockLockHeader(): void {
+    const active = this.getActiveWeatherEffect();
+    const icon = getWeatherIcon(active);
+    const temp =
+      this.settings.weatherMode === "auto" && this.weatherState.temperatureC !== null
+        ? `${this.weatherState.temperatureC}°C`
+        : active === "snow"
+          ? "0°C"
+          : active === "rain"
+            ? "12°C"
+            : "18°C";
+    this.mockLockClockEl.textContent = formatTimeNow();
+    this.mockLockDateEl.textContent = `${formatDateNow()} ${icon} ${temp}`;
+  }
+
+  private async fetchWeatherForCoords(lat: number, lon: number): Promise<void> {
+    this.weatherFetching = true;
+    this.renderSettingsBody();
+    try {
+      const res = await fetch(`${API_BASE}/api/weather?lat=${lat}&lon=${lon}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      this.weatherState = {
+        effect: (data.effect || "cloudy") as ResolvedWeatherEffect,
+        temperatureC: typeof data.temperatureC === "number" ? data.temperatureC : null,
+        weatherCode: typeof data.weatherCode === "number" ? data.weatherCode : null,
+        isDay: data.isDay !== false,
+        label: typeof data.label === "string" ? data.label : "取得済み",
+        updatedAt: Date.now(),
+      };
+      this.applyWeatherVisuals();
+    } catch {
+      // keep previous weather state on network failure
+    } finally {
+      this.weatherFetching = false;
+      if (this.settingsOpen) {
+        this.renderSettingsBody();
+      }
+    }
+  }
+
+  private async refreshAutoWeather(): Promise<void> {
+    if (this.settings.weatherLat !== null && this.settings.weatherLon !== null) {
+      await this.fetchWeatherForCoords(this.settings.weatherLat, this.settings.weatherLon);
+    }
+  }
+
+  private requestCurrentLocationWeather(): void {
+    if (!navigator.geolocation) {
+      this.showBubble("このブラウザでは位置情報が利用できないようです。", 3200);
+      return;
+    }
+    this.weatherFetching = true;
+    this.renderSettingsBody();
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(4));
+        const lon = Number(pos.coords.longitude.toFixed(4));
+        this.settings.weatherLat = lat;
+        this.settings.weatherLon = lon;
+        this.settings.weatherMode = "auto";
+        this.settings.weatherPlaceLabel = `現在地 (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+        saveSettings(this.settings);
+        void this.fetchWeatherForCoords(lat, lon).then(() => {
+          const line =
+            getWeatherGreeting(this.weatherState.effect) ||
+            `現在地の天気（${this.weatherState.label}）を反映しました！`;
+          this.showBubble(line, 3600);
+        });
+      },
+      () => {
+        this.weatherFetching = false;
+        this.renderSettingsBody();
+        this.showBubble("位置情報の許可がオフです。手動で天気エフェクトを選ぶこともできます！", 3800);
+      },
+      { enableHighAccuracy: false, timeout: 9000, maximumAge: 10 * 60 * 1000 }
+    );
   }
 
   private getEyeStrokeColor(resolvedTheme: ResolvedThemeId): string {
@@ -434,7 +661,7 @@ class LuminaApp {
   }
 
   private applyStageTransform(): void {
-    this.stageEl.style.transform = `translateY(${this.settings.offsetY}px) scale(${this.settings.scale})`;
+    this.stageEl.style.transform = `translate(${this.settings.offsetX}px, ${this.settings.offsetY}px) scale(${this.settings.scale})`;
   }
 
   private mountCurrentAvatar(): void {
@@ -479,6 +706,14 @@ class LuminaApp {
     const s = this.settings;
     const isEye = s.character === "eye";
     const aiReady = Boolean(s.geminiApiKey.trim()) || this.serverGeminiConfigured;
+    const activeWeather = this.getActiveWeatherEffect();
+    const weatherStatusText = this.weatherFetching
+      ? "現在地の天気を取得中..."
+      : s.weatherMode === "auto"
+        ? s.weatherLat !== null
+          ? `${getWeatherIcon(activeWeather)} ${this.weatherState.label}${this.weatherState.temperatureC !== null ? ` (${this.weatherState.temperatureC}°C)` : ""}`
+          : "現在地が未設定です（右のボタンで取得）"
+        : `手動テスト中: ${WEATHER_OPTIONS.find((w) => w.id === s.weatherMode)?.label ?? ""}`;
 
     this.settingsBodyEl.innerHTML = `
       <div class="setting-section">
@@ -498,25 +733,52 @@ class LuminaApp {
       </div>
 
       <div class="setting-section">
-        <h3>壁紙テーマ</h3>
-        <div class="theme-grid">
-          ${THEME_SWATCHES.map(
-            (t) => `
-            <button type="button" class="theme-swatch ${s.theme === t.id ? "active" : ""}" data-select-theme="${t.id}">
-              <span class="swatch-dot" style="background:${t.preview}"></span>
-              <span>${t.label}</span>
+        <h3>天気エフェクト連動</h3>
+        <div class="weather-grid">
+          ${WEATHER_OPTIONS.map(
+            (w) => `
+            <button type="button" class="weather-chip ${s.weatherMode === w.id ? "active" : ""}" data-select-weather="${w.id}">
+              <span>${w.icon}</span>
+              <span>${w.label}</span>
             </button>
           `
           ).join("")}
         </div>
+        <div class="weather-status-row">
+          <span>${escapeHtml(weatherStatusText)}</span>
+          <button type="button" class="small-btn" data-action="fetch-location-weather">📍 現在地取得</button>
+        </div>
       </div>
 
       <div class="setting-section">
-        <h3>表示レイアウト</h3>
+        <h3>ロック画面の配置（指紋認証を避ける）</h3>
+        <div class="preset-row">
+          ${Object.entries(LAYOUT_PRESETS)
+            .map(
+              ([id, p]) => `
+            <button type="button" class="preset-btn" data-layout-preset="${id}">${p.label}</button>
+          `
+            )
+            .join("")}
+        </div>
+
+        <div class="slider-row">
+          <label><span>キャラサイズ</span><span class="val-scale">${Math.round(s.scale * 100)}%</span></label>
+          <input type="range" min="0.55" max="1.35" step="0.05" value="${s.scale}" data-range="scale" />
+        </div>
+        <div class="slider-row">
+          <label><span>上下の位置調整（マイナスで上へ）</span><span class="val-offset-y">${s.offsetY}px</span></label>
+          <input type="range" min="-240" max="120" step="5" value="${s.offsetY}" data-range="offsetY" />
+        </div>
+        <div class="slider-row">
+          <label><span>左右の位置調整</span><span class="val-offset-x">${s.offsetX}px</span></label>
+          <input type="range" min="-160" max="160" step="5" value="${s.offsetX}" data-range="offsetX" />
+        </div>
+
         ${
           !isEye
             ? `
-          <div class="segmented-control" style="margin-bottom:10px;">
+          <div class="segmented-control" style="margin:10px 0;">
             <button type="button" class="seg-btn ${s.cropMode === "bust" ? "active" : ""}" data-crop="bust">バストアップ</button>
             <button type="button" class="seg-btn ${s.cropMode === "full" ? "active" : ""}" data-crop="full">全身表示</button>
           </div>
@@ -524,18 +786,9 @@ class LuminaApp {
             : ""
         }
         <div class="segmented-control" style="margin-bottom:10px;">
-          <button type="button" class="seg-btn ${s.clockStyle === "large" ? "active" : ""}" data-clock="large">時計：大</button>
+          <button type="button" class="seg-btn ${s.clockStyle === "hidden" ? "active" : ""}" data-clock="hidden">時計なし（推奨）</button>
           <button type="button" class="seg-btn ${s.clockStyle === "compact" ? "active" : ""}" data-clock="compact">時計：小</button>
-          <button type="button" class="seg-btn ${s.clockStyle === "hidden" ? "active" : ""}" data-clock="hidden">時計なし</button>
-        </div>
-
-        <div class="slider-row">
-          <label><span>キャラサイズ</span><span class="val-scale">${Math.round(s.scale * 100)}%</span></label>
-          <input type="range" min="0.7" max="1.35" step="0.05" value="${s.scale}" data-range="scale" />
-        </div>
-        <div class="slider-row">
-          <label><span>上下の位置調整</span><span class="val-offset">${s.offsetY}px</span></label>
-          <input type="range" min="-80" max="90" step="5" value="${s.offsetY}" data-range="offsetY" />
+          <button type="button" class="seg-btn ${s.clockStyle === "large" ? "active" : ""}" data-clock="large">時計：大</button>
         </div>
 
         <label class="toggle-row">
@@ -557,13 +810,26 @@ class LuminaApp {
           <input type="checkbox" ${s.flipX ? "checked" : ""} data-toggle="flipX" />
         </label>
         <label class="toggle-row">
-          <span>背景パーティクル演出（星・桜・光）</span>
+          <span>テーマ背景パーティクル（星・桜・光）</span>
           <input type="checkbox" ${s.particlesEnabled ? "checked" : ""} data-toggle="particlesEnabled" />
         </label>
         <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:8px;">
-          <button type="button" class="small-btn" data-action="enter-home-preview">📱 ホーム画面プレビュー</button>
-          <button type="button" class="small-btn" data-action="toggle-fullscreen">全画面表示の切替</button>
-          <button type="button" class="small-btn" data-action="reset-layout">位置をリセット</button>
+          <button type="button" class="small-btn" data-action="enter-lock-preview">🔒 ロック画面プレビュー</button>
+          <button type="button" class="small-btn" data-action="toggle-fullscreen">全画面表示</button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <h3>壁紙テーマ</h3>
+        <div class="theme-grid">
+          ${THEME_SWATCHES.map(
+            (t) => `
+            <button type="button" class="theme-swatch ${s.theme === t.id ? "active" : ""}" data-select-theme="${t.id}">
+              <span class="swatch-dot" style="background:${t.preview}"></span>
+              <span>${t.label}</span>
+            </button>
+          `
+          ).join("")}
         </div>
       </div>
 
@@ -579,8 +845,7 @@ class LuminaApp {
           <button type="button" class="small-btn" data-action="save-api-key">保存</button>
         </div>
         <p class="helper-note">
-          現在の状態: <strong>${aiReady ? "AI会話 (Gemini) 有効" : "ローカル会話モード（APIキー不要）"}</strong><br/>
-          キーはこのブラウザ内にのみ保存され、会話時の返答生成に使用されます。
+          現在の状態: <strong>${aiReady ? "AI会話 (Gemini) 有効" : "ローカル会話モード（APIキー不要）"}</strong>
         </p>
       </div>
     `;
@@ -732,7 +997,6 @@ class LuminaApp {
   }
 
   private bindEvents(): void {
-    // Pointer & touch gaze tracking across entire screen
     const trackPoint = (x: number, y: number) => {
       if (!this.settings.trackPointer) return;
       this.avatar.lookAtClientPoint(x, y);
@@ -749,7 +1013,6 @@ class LuminaApp {
       { passive: true }
     );
 
-    // Character tap & double-tap reactions
     this.stageEl.addEventListener("pointerdown", (e) => {
       trackPoint(e.clientX, e.clientY);
       this.spawnTapRipple(e.clientX, e.clientY);
@@ -760,7 +1023,6 @@ class LuminaApp {
       this.showBubble(line, 3200);
     });
 
-    // Motion action chips
     this.actionStripEl.addEventListener("click", (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".action-chip");
       if (!btn) return;
@@ -770,7 +1032,6 @@ class LuminaApp {
       if (bubble) this.showBubble(bubble, 3600);
     });
 
-    // Main nav & drawer close buttons
     this.shell.addEventListener("click", (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-action]");
       if (!btn) return;
@@ -788,13 +1049,14 @@ class LuminaApp {
       } else if (action === "wallpaper-only") {
         this.setWallpaperOnly(true);
       } else if (action === "exit-wallpaper-only") {
-        this.shell.classList.remove("home-preview");
+        this.shell.classList.remove("lock-preview");
         this.setWallpaperOnly(false);
-      } else if (action === "enter-home-preview") {
+      } else if (action === "enter-lock-preview") {
         this.setWallpaperOnly(true);
-        this.shell.classList.add("home-preview");
-      } else if (action === "exit-home-preview") {
-        this.shell.classList.remove("home-preview");
+        this.shell.classList.add("lock-preview");
+        this.updateMockLockHeader();
+      } else if (action === "exit-lock-preview") {
+        this.shell.classList.remove("lock-preview");
         this.setWallpaperOnly(false);
       } else if (action === "close-drawers") {
         this.setDrawers(false, false);
@@ -804,12 +1066,8 @@ class LuminaApp {
         } else {
           document.exitFullscreen?.().catch(() => {});
         }
-      } else if (action === "reset-layout") {
-        this.settings.scale = 1;
-        this.settings.offsetY = 0;
-        saveSettings(this.settings);
-        this.applyStageTransform();
-        this.renderSettingsBody();
+      } else if (action === "fetch-location-weather") {
+        this.requestCurrentLocationWeather();
       } else if (action === "save-api-key") {
         const input = this.settingsBodyEl.querySelector<HTMLInputElement>(".api-key-input");
         if (input) {
@@ -827,27 +1085,60 @@ class LuminaApp {
 
     this.drawerBackdrop.addEventListener("click", () => this.setDrawers(false, false));
 
-    // Quick reply chips
     this.chatDrawer.addEventListener("click", (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-quick]");
       if (!btn?.dataset.quick) return;
       void this.sendChatMessage(btn.dataset.quick);
     });
 
-    // Chat submit
     const form = this.chatDrawer.querySelector<HTMLFormElement>(".chat-form")!;
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       void this.sendChatMessage(this.chatInputEl.value);
     });
 
-    // Settings controls
     this.settingsBodyEl.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
 
       const charBtn = target.closest<HTMLElement>("[data-select-char]");
       if (charBtn?.dataset.selectChar) {
         this.switchCharacter(charBtn.dataset.selectChar as CharacterId);
+        return;
+      }
+
+      const weatherBtn = target.closest<HTMLElement>("[data-select-weather]");
+      if (weatherBtn?.dataset.selectWeather) {
+        const nextWeather = weatherBtn.dataset.selectWeather as WeatherEffectMode;
+        this.settings.weatherMode = nextWeather;
+        saveSettings(this.settings);
+        this.applyWeatherVisuals();
+        this.renderSettingsBody();
+        if (nextWeather === "auto") {
+          if (this.settings.weatherLat === null) {
+            this.requestCurrentLocationWeather();
+          } else {
+            void this.refreshAutoWeather();
+          }
+        } else {
+          const line = getWeatherGreeting(nextWeather);
+          if (line) this.showBubble(line, 3000);
+        }
+        return;
+      }
+
+      const presetBtn = target.closest<HTMLElement>("[data-layout-preset]");
+      if (presetBtn?.dataset.layoutPreset) {
+        const preset = LAYOUT_PRESETS[presetBtn.dataset.layoutPreset];
+        if (preset) {
+          this.settings.scale = preset.scale;
+          this.settings.offsetX = preset.offsetX;
+          this.settings.offsetY = preset.offsetY;
+          this.settings.cropMode = preset.cropMode;
+          saveSettings(this.settings);
+          this.avatar.setCropMode(preset.cropMode);
+          this.applyStageTransform();
+          this.renderSettingsBody();
+        }
         return;
       }
 
@@ -893,8 +1184,14 @@ class LuminaApp {
         saveSettings(this.settings);
       } else if (input.dataset.range === "offsetY") {
         this.settings.offsetY = Number(input.value);
-        const label = this.settingsBodyEl.querySelector(".val-offset");
+        const label = this.settingsBodyEl.querySelector(".val-offset-y");
         if (label) label.textContent = `${this.settings.offsetY}px`;
+        this.applyStageTransform();
+        saveSettings(this.settings);
+      } else if (input.dataset.range === "offsetX") {
+        this.settings.offsetX = Number(input.value);
+        const label = this.settingsBodyEl.querySelector(".val-offset-x");
+        if (label) label.textContent = `${this.settings.offsetX}px`;
         this.applyStageTransform();
         saveSettings(this.settings);
       }
@@ -920,7 +1217,6 @@ class LuminaApp {
       saveSettings(this.settings);
     });
 
-    // Custom wallpaper image upload
     this.bgFileInput.addEventListener("change", () => {
       const file = this.bgFileInput.files?.[0];
       if (!file) return;
@@ -946,6 +1242,7 @@ class LuminaApp {
       this.clockTimeEl.textContent = formatTimeNow();
       this.clockDateEl.textContent = formatDateNow();
       this.clockStatusEl.textContent = `✨ ${getTimeGreeting(now.getHours())}`;
+      this.updateMockLockHeader();
       if (this.settings.theme === "auto") {
         this.applyTheme();
       }
