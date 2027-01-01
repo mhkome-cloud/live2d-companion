@@ -608,7 +608,7 @@ class LuminaApp {
 
         <aside class="ambient-comment-card" aria-live="polite">
           <div class="ambient-comment-head">
-            <span class="ambient-comment-author">ミナ</span>
+            <span class="ambient-comment-author">イナ</span>
             <span class="ambient-comment-tag">いまの空</span>
           </div>
           <div class="ambient-comment-text"></div>
@@ -690,7 +690,7 @@ class LuminaApp {
           <nav class="main-nav" aria-label="メインコントロール">
             <button type="button" class="nav-btn" data-action="cycle-char">
               <span class="nav-icon">🎭</span>
-              <span class="nav-char-label">ミナ</span>
+              <span class="nav-char-label">イナ</span>
             </button>
             <button type="button" class="nav-btn primary" data-action="open-chat">
               <span class="nav-icon">💬</span>
@@ -745,7 +745,7 @@ class LuminaApp {
         <section class="bottom-drawer chat-drawer" aria-label="コンパニオンチャット">
           <div class="drawer-header">
             <div class="drawer-title-group">
-              <h2 class="drawer-title chat-title">ミナと話す</h2>
+              <h2 class="drawer-title chat-title">イナと話す</h2>
               <span class="mode-badge chat-mode-badge">ローカル会話</span>
             </div>
             <button type="button" class="icon-close-btn" data-action="close-drawers" aria-label="閉じる">✕</button>

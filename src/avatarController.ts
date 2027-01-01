@@ -23,7 +23,7 @@ export const CHARACTER_META: Record<
   }
 > = {
   female: {
-    name: "ミナ",
+    name: "イナ",
     subtitle: "やさしい案内役",
     badge: "女性キャラ",
     greeting: "おかえりなさい！今日もいい一日にしましょうね♪",
