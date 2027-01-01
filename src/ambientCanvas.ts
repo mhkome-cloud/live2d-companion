@@ -1305,13 +1305,14 @@ export class AmbientCanvas {
         ? "light"
         : "normal";
 
-    // Smoothly filter target gravity vector so tilt changes feel fluid and natural
-    const gravSmooth = Math.min(1, dt * 8.5);
-    this.gravityX += (this.targetGravityX - this.gravityX) * gravSmooth;
+    // Smoothly filter target gravity vector with gentle damping to absorb hand tremor
+    const gravSmooth = Math.min(1, dt * 4.2);
+    const deadGx = Math.abs(this.targetGravityX) < 0.06 ? 0 : this.targetGravityX;
+    this.gravityX += (deadGx - this.gravityX) * gravSmooth;
     this.gravityY += (this.targetGravityY - this.gravityY) * gravSmooth;
 
     const gMag = Math.hypot(this.gravityX, this.gravityY);
-    if (gMag > 0.08) {
+    if (gMag > 0.12) {
       this.lastGravDirX = this.gravityX / gMag;
       this.lastGravDirY = this.gravityY / gMag;
     }
@@ -1319,8 +1320,8 @@ export class AmbientCanvas {
     const dirY = this.lastGravDirY;
     const gravAngle = Math.atan2(dirY, dirX) - Math.PI / 2;
     // In-plane pull factor: 0 when lying flat, ~1 when held upright
-    const gPull = Math.min(1.25, Math.max(0, (gMag - 0.14) / 0.86));
-    const gravityDroop = Math.min(1, gMag * 1.12);
+    const gPull = Math.min(1.15, Math.max(0, (gMag - 0.16) / 0.84));
+    const gravityDroop = Math.min(1, gMag * 1.08);
 
     // 1. Fine outer-glass condensation micro-beads
     for (const m of this.microMist) {
@@ -1344,12 +1345,12 @@ export class AmbientCanvas {
         d.alpha = Math.min(d.targetAlpha, d.alpha + dt * 1.4);
       }
 
-      // Smoothly orient drop toward current gravity direction (shortest angular path)
+      // Smoothly orient drop toward current gravity direction (shortest angular path, calm surface-tension feel)
       let angDiff = gravAngle - d.angle;
       while (angDiff > Math.PI) angDiff -= Math.PI * 2;
       while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-      const rotSpeed = d.isSliding ? 7.5 : 3.2;
-      d.angle += angDiff * Math.min(1, dt * rotSpeed * Math.max(0.25, gravityDroop));
+      const rotSpeed = d.isSliding ? 4.2 : 1.8;
+      d.angle += angDiff * Math.min(1, dt * rotSpeed * Math.max(0.2, gravityDroop));
 
       if (gPull > 0.08) {
         d.slideTimer -= dt * (0.4 + 0.6 * gPull);

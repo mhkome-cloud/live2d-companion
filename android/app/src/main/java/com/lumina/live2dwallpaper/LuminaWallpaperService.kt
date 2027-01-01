@@ -112,8 +112,8 @@ class LuminaWallpaperService : WallpaperService() {
             // Android sensor axes in portrait: +X right, +Y up; gravity vector in screen coords (+X right, +Y down)
             val rawGx = (-event.values[0] / SensorManager.GRAVITY_EARTH).coerceIn(-1.25f, 1.25f)
             val rawGy = (event.values[1] / SensorManager.GRAVITY_EARTH).coerceIn(-1.25f, 1.25f)
-            filteredGx += (rawGx - filteredGx) * 0.22f
-            filteredGy += (rawGy - filteredGy) * 0.22f
+            filteredGx += (rawGx - filteredGx) * 0.12f
+            filteredGy += (rawGy - filteredGy) * 0.12f
 
             val now = System.currentTimeMillis()
             if (now - lastTiltForwardTime < 33L) return

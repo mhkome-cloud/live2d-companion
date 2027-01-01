@@ -830,8 +830,10 @@ class LuminaApp {
 
     const betaRad = (e.beta * Math.PI) / 180;
     const gammaRad = (e.gamma * Math.PI) / 180;
-    let gx = Math.sin(gammaRad);
-    let gy = Math.sin(betaRad) * Math.cos(gammaRad);
+    // Exact gravity projection from W3C Z-X'-Y'' Euler angles onto screen plane (+X right, +Y down).
+    // Multiplying by cos(beta) prevents both exaggerated upright gamma spikes and face-down L/R inversion.
+    let gx = Math.cos(betaRad) * Math.sin(gammaRad);
+    let gy = Math.sin(betaRad);
 
     // Adjust for screen orientation angle (landscape / inverted)
     const screenAngle =
