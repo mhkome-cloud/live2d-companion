@@ -220,8 +220,12 @@ class LuminaApp {
     const params = new URLSearchParams(window.location.search);
     const isWallpaperParam = params.get("wallpaper") === "1";
     const isNativeWallpaper = params.get("native") === "1";
-    if (isWallpaperParam || isNativeWallpaper) {
+    const isHomePreview = params.get("preview") === "home";
+    if (isWallpaperParam || isNativeWallpaper || isHomePreview) {
       this.setWallpaperOnly(true);
+    }
+    if (isHomePreview && !isNativeWallpaper) {
+      this.shell.classList.add("home-preview");
     }
     if (isNativeWallpaper) {
       this.shell.classList.add("native-wallpaper");
@@ -331,6 +335,19 @@ class LuminaApp {
 
         <button type="button" class="restore-hud-btn" data-action="exit-wallpaper-only">
           メニュー表示
+        </button>
+
+        <div class="mock-home-overlay" aria-hidden="true">
+          <div class="mock-search-bar">🔍 検索（ホーム画面プレビュー）</div>
+          <div class="mock-dock-row">
+            <div class="mock-app-icon"><span class="mock-app-glyph">📞</span><span class="mock-app-label">電話</span></div>
+            <div class="mock-app-icon"><span class="mock-app-glyph">💬</span><span class="mock-app-label">メッセージ</span></div>
+            <div class="mock-app-icon"><span class="mock-app-glyph">🌐</span><span class="mock-app-label">ブラウザ</span></div>
+            <div class="mock-app-icon"><span class="mock-app-glyph">📷</span><span class="mock-app-label">カメラ</span></div>
+          </div>
+        </div>
+        <button type="button" class="exit-home-preview-btn" data-action="exit-home-preview">
+          ✕ プレビュー終了
         </button>
 
         <div class="drawer-backdrop"></div>
@@ -543,7 +560,8 @@ class LuminaApp {
           <span>背景パーティクル演出（星・桜・光）</span>
           <input type="checkbox" ${s.particlesEnabled ? "checked" : ""} data-toggle="particlesEnabled" />
         </label>
-        <div style="margin-top:8px; display:flex; gap:8px;">
+        <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="small-btn" data-action="enter-home-preview">📱 ホーム画面プレビュー</button>
           <button type="button" class="small-btn" data-action="toggle-fullscreen">全画面表示の切替</button>
           <button type="button" class="small-btn" data-action="reset-layout">位置をリセット</button>
         </div>
@@ -770,6 +788,13 @@ class LuminaApp {
       } else if (action === "wallpaper-only") {
         this.setWallpaperOnly(true);
       } else if (action === "exit-wallpaper-only") {
+        this.shell.classList.remove("home-preview");
+        this.setWallpaperOnly(false);
+      } else if (action === "enter-home-preview") {
+        this.setWallpaperOnly(true);
+        this.shell.classList.add("home-preview");
+      } else if (action === "exit-home-preview") {
+        this.shell.classList.remove("home-preview");
         this.setWallpaperOnly(false);
       } else if (action === "close-drawers") {
         this.setDrawers(false, false);

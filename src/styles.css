@@ -795,3 +795,101 @@ body,
 .hidden-input {
   display: none;
 }
+
+/* Mock Smartphone Home Screen Preview Overlay */
+.mock-home-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  display: none;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 0 22px calc(env(safe-area-inset-bottom, 0px) + 22px);
+  gap: 18px;
+}
+
+.wallpaper-shell.home-preview .mock-home-overlay {
+  display: flex;
+}
+
+.mock-search-bar {
+  width: min(92vw, 370px);
+  height: 44px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+}
+
+.mock-dock-row {
+  width: min(92vw, 370px);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  justify-items: center;
+}
+
+.mock-app-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.mock-app-glyph {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: grid;
+  place-items: center;
+  font-size: 1.35rem;
+}
+
+.mock-app-label {
+  font-size: 0.68rem;
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.exit-home-preview-btn {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: 14px;
+  z-index: 15;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.66);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: none;
+}
+
+.wallpaper-shell.home-preview .exit-home-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wallpaper-shell.native-wallpaper .mock-home-overlay,
+.wallpaper-shell.native-wallpaper .exit-home-preview-btn {
+  display: none !important;
+}

@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "start": "node server.js"
+    "start": "node server.js",
+    "preview:local": "bun run build && node server.js",
+    "preview:deploy": "bash scripts/deploy-preview.sh",
+    "build:apk": "bash scripts/build-apk.sh"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
