@@ -1209,36 +1209,35 @@ export class AmbientCanvas {
     const botCtrlX = sideW * (0.46 - m * 0.08);
     const botCtrlY = botH * (1.12 + m * 0.12);
 
-    const wobble = Math.sin(d.y * 0.06 + d.wobblePhase) * rx * 0.09 * m;
-    const asym = d.skewX * rx;
-    const topLean = asym * (1 - m * 0.4) - wobble * 0.45;
-    const rightScale = 1 + d.skewX * 0.35;
-    const leftScale = 1 - d.skewX * 0.35;
+    // Keep upper tip anchored squarely on the vertical trail as the drop slides (zero wobble off-track)
+    const asym = d.skewX * rx * (1 - m);
+    const rightScale = 1 + d.skewX * 0.32 * (1 - m * 0.5);
+    const leftScale = 1 - d.skewX * 0.32 * (1 - m * 0.5);
 
     ctx.beginPath();
-    ctx.moveTo(x + topLean, y - topH);
+    ctx.moveTo(x + asym, y - topH);
     ctx.bezierCurveTo(
-      x + upperCtrlX * rightScale + wobble * 0.25,
+      x + upperCtrlX * rightScale,
       y - topH * (0.84 - m * 0.28),
-      x + sideW * (1.02 + m * 0.03) * rightScale + wobble,
+      x + sideW * (1.02 + m * 0.03) * rightScale,
       y + widestY,
-      x + sideW * (0.84 - m * 0.04) * rightScale + wobble * 0.5,
+      x + sideW * (0.84 - m * 0.04) * rightScale,
       y + sideAnchorY
     );
     ctx.bezierCurveTo(
-      x + botCtrlX * rightScale + wobble * 0.2,
+      x + botCtrlX * rightScale,
       y + botCtrlY,
-      x - botCtrlX * leftScale + wobble * 0.2,
+      x - botCtrlX * leftScale,
       y + botCtrlY,
-      x - sideW * (0.84 - m * 0.04) * leftScale + wobble * 0.5,
+      x - sideW * (0.84 - m * 0.04) * leftScale,
       y + sideAnchorY
     );
     ctx.bezierCurveTo(
-      x - sideW * (1.02 + m * 0.03) * leftScale + wobble,
+      x - sideW * (1.02 + m * 0.03) * leftScale,
       y + widestY,
-      x - upperCtrlX * leftScale + wobble * 0.25,
+      x - upperCtrlX * leftScale,
       y - topH * (0.84 - m * 0.28),
-      x + topLean,
+      x + asym,
       y - topH
     );
     ctx.closePath();
@@ -1292,7 +1291,6 @@ export class AmbientCanvas {
         const accel = (isHeavy ? 24 : 15) + massFactor * 5.2;
         d.vy = Math.min(maxVy, d.vy + accel * dt);
         d.y += d.vy * slipPulse * dt;
-        d.x += Math.sin(d.y * 0.045 + d.wobblePhase) * 6.5 * dt;
 
         if (d.slideMorph > 0.35 && Math.random() < dt * 10 && d.trail.length < 14) {
           d.trail.push({ x: d.x, y: d.y - d.r * 1.05, r: 0.8 + Math.random() * 1.15 });
