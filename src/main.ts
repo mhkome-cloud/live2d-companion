@@ -44,23 +44,67 @@ const THEME_SWATCHES: Array<{ id: BackgroundThemeId; label: string; preview: str
 const QUICK_REPLIES = ["おはよう！", "応援して！", "ちょっと疲れた", "光を飛ばして", "今何時？", "バイバイ"];
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+const CLOUD_RUN_API_BASE = "https://live2d-companion-859237352126.asia-southeast1.run.app";
 
-function loadSettings(): AppSettings {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SETTINGS, ...parsed };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
+declare global {
+  interface Window {
+    AndroidWallpaperBridge?: {
+      saveSettings(json: string): void;
+      getSettings(): string;
+    };
+    __luminaApplyConfig?: (json: string) => void;
+    __luminaTouch?: (type: "down" | "move" | "tap" | "doubletap", nx: number, ny: number) => void;
   }
 }
 
-function saveSettings(settings: AppSettings): void {
+const API_BASE =
+  window.location.hostname === "appassets.androidplatform.net" ? CLOUD_RUN_API_BASE : "";
+
+function parseQueryOverrides(): Partial<AppSettings> {
+  const params = new URLSearchParams(window.location.search);
+  const overrides: Partial<AppSettings> = {};
+  const ch = params.get("char");
+  if (ch === "female" || ch === "male" || ch === "eye") overrides.character = ch;
+  const theme = params.get("theme") as BackgroundThemeId | null;
+  if (theme && THEME_SWATCHES.some((t) => t.id === theme)) overrides.theme = theme;
+  const clock = params.get("clock");
+  if (clock === "large" || clock === "compact" || clock === "hidden") overrides.clockStyle = clock;
+  const crop = params.get("crop");
+  if (crop === "bust" || crop === "full") overrides.cropMode = crop;
+  if (params.get("flip") === "1") overrides.flipX = true;
+  if (params.get("particles") === "0") overrides.particlesEnabled = false;
+  return overrides;
+}
+
+function loadSettings(): AppSettings {
+  let base: AppSettings = { ...DEFAULT_SETTINGS };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    const androidRaw = window.AndroidWallpaperBridge?.getSettings?.();
+    if (androidRaw) {
+      base = { ...base, ...JSON.parse(androidRaw) };
+    } else {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        base = { ...base, ...JSON.parse(raw) };
+      }
+    }
+  } catch {
+    // fallback to defaults
+  }
+  return { ...base, ...parseQueryOverrides() };
+}
+
+function saveSettings(settings: AppSettings): void {
+  const json = JSON.stringify(settings);
+  try {
+    localStorage.setItem(STORAGE_KEY, json);
   } catch {
     // Ignore storage quota errors (e.g., very large custom wallpaper)
+  }
+  try {
+    window.AndroidWallpaperBridge?.saveSettings?.(json);
+  } catch {
+    // Ignore bridge errors outside Android
   }
 }
 
@@ -173,22 +217,75 @@ class LuminaApp {
     this.bindEvents();
     this.startClock();
 
-    // Check server Gemini status
-    try {
-      const res = await fetch("/api/status");
-      if (res.ok) {
-        const data = await res.json();
-        this.serverGeminiConfigured = Boolean(data.serverGeminiConfigured);
-        this.updateChatModeBadge();
-      }
-    } catch {
-      // Offline / local fallback still works
+    const params = new URLSearchParams(window.location.search);
+    const isWallpaperParam = params.get("wallpaper") === "1";
+    const isNativeWallpaper = params.get("native") === "1";
+    if (isWallpaperParam || isNativeWallpaper) {
+      this.setWallpaperOnly(true);
+    }
+    if (isNativeWallpaper) {
+      this.shell.classList.add("native-wallpaper");
     }
 
-    window.setTimeout(() => {
-      this.showBubble(CHARACTER_META[this.settings.character].greeting, 4200);
-      this.avatar.playPose("bye");
-    }, 350);
+    window.__luminaApplyConfig = (json: string) => {
+      try {
+        const incoming = JSON.parse(json) as Partial<AppSettings>;
+        const prevChar = this.settings.character;
+        this.settings = { ...DEFAULT_SETTINGS, ...this.settings, ...incoming };
+        this.applyTheme();
+        this.applyClockStyle();
+        if (prevChar !== this.settings.character) {
+          this.mountCurrentAvatar();
+          this.renderActionStrip();
+        } else {
+          this.avatar.setCropMode(this.settings.cropMode);
+          this.avatar.setFlipX(this.settings.flipX);
+          this.avatar.setTrackPointer(this.settings.trackPointer);
+          this.avatar.setEyeAutoGaze(this.settings.eyeAutoGaze);
+          this.applyStageTransform();
+        }
+      } catch {
+        // ignore invalid config JSON
+      }
+    };
+
+    window.__luminaTouch = (type, nx, ny) => {
+      const cx = Math.max(0, Math.min(1, nx)) * window.innerWidth;
+      const cy = Math.max(0, Math.min(1, ny)) * window.innerHeight;
+      if (this.settings.trackPointer) {
+        this.avatar.lookAtClientPoint(cx, cy);
+      }
+      if (type === "tap") {
+        this.spawnTapRipple(cx, cy);
+        const line = this.avatar.triggerTapReaction(false);
+        this.showBubble(line, 3000);
+      } else if (type === "doubletap") {
+        this.spawnTapRipple(cx, cy);
+        const line = this.avatar.triggerTapReaction(true);
+        this.showBubble(line, 3400);
+      }
+    };
+
+    // Check server Gemini status (skip in native offline wallpaper service)
+    if (!isNativeWallpaper) {
+      try {
+        const res = await fetch(`${API_BASE}/api/status`);
+        if (res.ok) {
+          const data = await res.json();
+          this.serverGeminiConfigured = Boolean(data.serverGeminiConfigured);
+          this.updateChatModeBadge();
+        }
+      } catch {
+        // Offline / local fallback still works
+      }
+    }
+
+    if (!isNativeWallpaper) {
+      window.setTimeout(() => {
+        this.showBubble(CHARACTER_META[this.settings.character].greeting, 4200);
+        this.avatar.playPose("bye");
+      }, 350);
+    }
   }
 
   private renderShell(): void {
@@ -565,7 +662,7 @@ class LuminaApp {
         headers["x-gemini-api-key"] = this.settings.geminiApiKey.trim();
       }
 
-      const res = await fetch("/api/chat", {
+      const res = await fetch(`${API_BASE}/api/chat`, {
         method: "POST",
         headers,
         body: JSON.stringify({

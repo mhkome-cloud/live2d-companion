@@ -115,7 +115,7 @@ export class UnifiedAvatarController {
     if (config.character === "female") {
       this.female = new FemaleAvatar({
         container: this.container,
-        assetBasePath: "/avatar",
+        assetBasePath: "./avatar",
         cropMode: config.cropMode,
         trackMouse: config.trackPointer,
         flipX: config.flipX,
@@ -124,7 +124,7 @@ export class UnifiedAvatarController {
     } else if (config.character === "male") {
       this.male = new MaleAvatar({
         container: this.container,
-        assetBasePath: "/avatar-2",
+        assetBasePath: "./avatar-2",
         cropMode: config.cropMode,
         trackMouse: config.trackPointer,
         flipX: config.flipX,

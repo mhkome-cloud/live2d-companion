@@ -411,6 +411,10 @@ body,
   transform: scale(1);
 }
 
+.wallpaper-shell.native-wallpaper .restore-hud-btn {
+  display: none !important;
+}
+
 /* Drawers (Chat & Customize) */
 .drawer-backdrop {
   position: fixed;
