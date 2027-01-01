@@ -76,7 +76,17 @@ export type CompanionPose =
   | "bigEar"
   | "sendLight"
   | "glint"
-  | "blink";
+  | "blink"
+  | "hand_on_chest"
+  | "hand_on_chest_smile"
+  | "wink"
+  | "shy"
+  | "sleepy"
+  | "happy_sway"
+  | "head_pat"
+  | "tickle"
+  | "poke_surprised"
+  | "bow";
 
 export interface AppSettings {
   character: CharacterId;

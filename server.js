@@ -41,6 +41,16 @@ const VALID_POSES = new Set([
   "sendLight",
   "glint",
   "blink",
+  "hand_on_chest",
+  "hand_on_chest_smile",
+  "wink",
+  "shy",
+  "sleepy",
+  "happy_sway",
+  "head_pat",
+  "tickle",
+  "poke_surprised",
+  "bow",
 ]);
 
 const CHARACTER_PROFILES = {
@@ -49,7 +59,7 @@ const CHARACTER_PROFILES = {
     systemPrompt: `あなたはスマホのライブ壁紙に住む優しい女性コンパニオン「ミナ」です。
 明るくて親しみやすく、ユーザーに寄り添う短い日本語（1〜2文、60文字以内）で返答してください。
 必ず以下のJSON形式のみで返答してください（余計なマークダウンや説明は不要）:
-{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss|blow","pose":"none|bye|ganbatte|thumbsup_blow|receive_light|glint"}`,
+{"reply":"返答テキスト","expression":"normal|happy|surprised|focused|cheer|miss|blow","pose":"none|bye|ganbatte|wink|shy|sleepy|happy_sway|hand_on_chest_smile|bow|thumbsup_blow|receive_light|glint"}`,
   },
   male: {
     name: "ハルト",

@@ -839,6 +839,7 @@ class LuminaApp {
     this.ambient?.setWeather(active, isDay);
     this.ambient?.setTemperatureEffect(temp);
     this.ambient?.setRainChromaticEnabled(this.settings.rainChromaticEnabled);
+    this.avatar?.setWeather(active);
     void this.syncTiltSensor(false);
     this.updateMockLockHeader();
     this.updateAmbientComment();
@@ -1155,7 +1156,7 @@ class LuminaApp {
 
   private handleAvatarTap(cx: number, cy: number, isDoubleTap: boolean): void {
     this.spawnTapRipple(cx, cy);
-    const line = this.avatar.triggerTapReaction(isDoubleTap);
+    const line = this.avatar.triggerTapReaction(isDoubleTap, cx, cy);
     if (this.settings.ambientCommentEnabled) {
       this.showTransientAmbientNotice(line, isDoubleTap ? "💫 タップ反応" : "👆 タップ反応", 6500);
     } else {

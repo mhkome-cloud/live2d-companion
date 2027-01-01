@@ -7,6 +7,7 @@ import type {
   CompanionExpression,
   CompanionPose,
   CropMode,
+  ResolvedWeatherEffect,
 } from "./types";
 
 export const CHARACTER_META: Record<
@@ -37,6 +38,13 @@ export const CHARACTER_META: Record<
     actions: [
       { id: "bye", label: "バイバイ", icon: "👋", bubbleText: "バイバイ！またいつでも呼んでくださいね♪" },
       { id: "ganbatte", label: "応援", icon: "✨", bubbleText: "ファイトです！ずっと応援してますよ！" },
+      { id: "wink", label: "ウィンク", icon: "😉", bubbleText: "えいっ、ウィンク♪ うまくできましたか？" },
+      { id: "hand_on_chest_smile", label: "ほほえみ", icon: "☺️", bubbleText: "ふふ、なんだか安心しますね♪" },
+      { id: "happy_sway", label: "るんるん", icon: "🎵", bubbleText: "なんだか今日はいい気分です♪" },
+      { id: "shy", label: "照れ", icon: "😳", bubbleText: "えっ、そんなに見つめられると照れちゃいます…" },
+      { id: "bow", label: "お辞儀", icon: "🙇", bubbleText: "いつもありがとうございます！" },
+      { id: "sleepy", label: "うとうと", icon: "😪", bubbleText: "ふぁ…ちょっと眠くなってきちゃいました…" },
+      { id: "head_pat", label: "なでなで", icon: "🥰", bubbleText: "えへへ、頭なでられるの嬉しいです♪" },
       { id: "thumbsup_blow", label: "光を飛ばす", icon: "💫", bubbleText: "ふーっ♪ 幸せの光、飛んでいけ〜！" },
       { id: "receive_light", label: "光を受取る", icon: "🌟", bubbleText: "あたたかい光、しっかり受け取りました！" },
       { id: "glint", label: "眼鏡キラリ", icon: "👓", bubbleText: "キラリ☆ お任せください！" },
@@ -98,6 +106,7 @@ export interface AvatarControllerConfig {
 export class UnifiedAvatarController {
   private container: HTMLElement;
   private currentCharacter: CharacterId | null = null;
+  private currentWeather: ResolvedWeatherEffect = "off";
   private female: FemaleAvatar | null = null;
   private male: MaleAvatar | null = null;
   private eye: Live2DEyeAvatar | null = null;
@@ -121,6 +130,7 @@ export class UnifiedAvatarController {
         flipX: config.flipX,
       });
       this.female.setScreenState("title");
+      this.female.setWeather(this.currentWeather);
     } else if (config.character === "male") {
       this.male = new MaleAvatar({
         container: this.container,
@@ -140,6 +150,11 @@ export class UnifiedAvatarController {
       });
       this.eye.setScreenState("title");
     }
+  }
+
+  public setWeather(weather: ResolvedWeatherEffect): void {
+    this.currentWeather = weather;
+    this.female?.setWeather(weather);
   }
 
   public setCropMode(mode: CropMode): void {
@@ -206,6 +221,36 @@ export class UnifiedAvatarController {
           this.female.setExpression("happy", 2200);
           this.female.triggerGlassesGlint();
           break;
+        case "hand_on_chest":
+          this.female.playHandOnChest();
+          break;
+        case "hand_on_chest_smile":
+          this.female.playHandOnChestSmile();
+          break;
+        case "wink":
+          this.female.playWink();
+          break;
+        case "shy":
+          this.female.playShy();
+          break;
+        case "sleepy":
+          this.female.playSleepy();
+          break;
+        case "happy_sway":
+          this.female.playHappySway();
+          break;
+        case "head_pat":
+          this.female.playHeadPat();
+          break;
+        case "tickle":
+          this.female.playTickle();
+          break;
+        case "poke_surprised":
+          this.female.playPokeSurprised();
+          break;
+        case "bow":
+          this.female.playBow();
+          break;
         default:
           this.female.onWordComplete();
           break;
@@ -264,7 +309,7 @@ export class UnifiedAvatarController {
     }
   }
 
-  public triggerTapReaction(isDoubleTap: boolean): string {
+  public triggerTapReaction(isDoubleTap: boolean, clientX?: number, clientY?: number): string {
     const id = this.currentCharacter ?? "female";
     const meta = CHARACTER_META[id];
 
@@ -281,9 +326,28 @@ export class UnifiedAvatarController {
     }
 
     this.tapCount += 1;
-    const line = meta.tapLines[this.tapCount % meta.tapLines.length];
 
     if (this.female) {
+      if (typeof clientX === "number" && typeof clientY === "number") {
+        const pose = this.female.onTapPoint(clientX, clientY);
+        switch (pose) {
+          case "head_pat":
+            return "えへへ、頭なでなで嬉しいです♪";
+          case "tickle":
+            return "きゃっ、ほっぺくすぐったいですよ〜♪";
+          case "wink":
+            return "えいっ、ウィンク☆ どうですか？";
+          case "hand_on_chest_smile":
+            return "ふふ、いつでもそばにいますからね♪";
+          case "poke_surprised":
+            return "わっ！？びっくりしました〜！";
+          case "shy":
+            return "えっ…そんなにツンツンされると照れちゃいます…";
+          default:
+            break;
+        }
+      }
+      const line = meta.tapLines[this.tapCount % meta.tapLines.length];
       const mod = this.tapCount % 4;
       if (mod === 0) {
         this.female.onWordComplete();
@@ -295,7 +359,12 @@ export class UnifiedAvatarController {
       } else {
         this.female.setExpression("surprised", 1500);
       }
-    } else if (this.male) {
+      return line;
+    }
+
+    const line = meta.tapLines[this.tapCount % meta.tapLines.length];
+
+    if (this.male) {
       const mod = this.tapCount % 4;
       if (mod === 0) {
         this.male.onWordComplete();

@@ -29,7 +29,7 @@ export interface Live2DAvatarOptions {
 }
 
 interface Particle {
-  kind: "sparkle" | "sweat" | "note";
+  kind: "sparkle" | "sweat" | "note" | "heart" | "zzz" | "bang";
   x: number;
   y: number;
   vx: number;
@@ -60,7 +60,56 @@ interface LoadedParts {
   mouthNormal: HTMLImageElement;
 }
 
-export type AvatarPose = "idle" | "bye" | "ganbatte" | "thumbsup_blow" | "receive_light";
+export type AvatarPose =
+  | "idle"
+  | "bye"
+  | "ganbatte"
+  | "thumbsup_blow"
+  | "receive_light"
+  | "hand_on_chest"
+  | "hand_on_chest_smile"
+  | "wink"
+  | "shy"
+  | "sleepy"
+  | "happy_sway"
+  | "head_pat"
+  | "tickle"
+  | "poke_surprised"
+  | "bow";
+
+export type AvatarWeather =
+  | "off"
+  | "clear"
+  | "partly_cloudy"
+  | "cloudy"
+  | "fog"
+  | "drizzle"
+  | "rain"
+  | "heavy_rain"
+  | "freezing_rain"
+  | "snow"
+  | "heavy_snow"
+  | "thunder";
+
+interface WeatherParticle {
+  kind: "snowClump" | "breath" | "dropFall" | "spark";
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  rot: number;
+}
+
+interface HairDrop {
+  x: number;
+  y: number;
+  r: number;
+  progress: number; // 0..1 で膨らんでからポタッと落ちる
+  speed: number;
+}
 
 interface FairyDust {
   x: number;
@@ -196,6 +245,28 @@ export class Live2DAvatar {
 
   // パーティクル
   private particles: Particle[] = [];
+
+  // コミカル天候アニメーション状態
+  private weather: AvatarWeather = "off";
+  private weatherElapsed = 0;
+  private snowPile = 0; // 0..1 頭と肩の積雪量
+  private snowShakeTimer = 0; // 雪払い落としブルブル残り時間
+  private fogLevel = 0; // 0..1 眼鏡の曇り度
+  private fogCycle = 0; // 曇り→キョロキョロ→晴れの周期タイマー
+  private rainShakeTimer = 0;
+  private rainShakeCooldown = 5.5;
+  private thunderTimer = 2.2;
+  private thunderFlash = 0; // 0..1 稲妻＆静電気の残り強度
+  private breathCooldown = 1.6;
+  private clearCheerCooldown = 3.2;
+  private weatherHeadShakeX = 0;
+  private weatherHeadTilt = 0;
+  private weatherBodyShiverX = 0;
+  private weatherBodySquishY = 0;
+  private hairWetness = 0; // 0..1 雨による髪の濡れ具合
+  private weatherParticles: WeatherParticle[] = [];
+  private hairDrops: HairDrop[] = [];
+  private weatherDropAccum = 0;
 
   // ナビィ風（羽なし）光の玉＆軌跡
   private fairyActive = false;
@@ -337,13 +408,11 @@ export class Live2DAvatar {
   }
 
   private updateCanvasSize(): void {
-    const renderScale = Math.min(3, Math.max(window.devicePixelRatio || 1, 2));
-    const rect = this.container.getBoundingClientRect();
-    const cw = this.fixedWidth ?? Math.max(this.container.clientWidth, rect.width);
-    const ch = this.fixedHeight ?? Math.max(this.container.clientHeight, rect.height);
-    if (cw <= 0 || ch <= 0) return;
-    this.canvas.width = Math.max(1, Math.round(cw * renderScale));
-    this.canvas.height = Math.max(1, Math.round(ch * renderScale));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = this.fixedWidth ?? Math.max(120, this.container.clientWidth || 260);
+    const h = this.fixedHeight ?? Math.max(120, this.container.clientHeight || 320);
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
   }
 
   private handleMouseMove(e: MouseEvent): void {
@@ -474,7 +543,6 @@ export class Live2DAvatar {
     if (this.trackMouse === enabled) return;
     this.trackMouse = enabled;
     if (enabled) {
-      this.manualGazeTimer = 0;
       window.addEventListener("mousemove", this.boundMouseMove, { passive: true });
       window.addEventListener("mouseleave", this.boundMouseLeave, { passive: true });
     } else {
@@ -485,20 +553,297 @@ export class Live2DAvatar {
     }
   }
 
-  /** 画面上のクライアント座標（キーボード上の次キーなど）へ視線を向ける */
+  /** 画面上のクライアント座標（押されたキーなど）へ視線を向ける */
   public lookAtClientPoint(clientX: number, clientY: number): void {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const cx = rect.left + rect.width * 0.5;
-    const cy = rect.top + rect.height * 0.36;
-    this.targetGazeX = clamp((clientX - cx) / 260, -1, 1);
-    this.targetGazeY = clamp((clientY - cy) / 160, -1, 1);
-    this.manualGazeTimer = 999;
+    const cy = rect.top + rect.height * 0.38;
+    this.targetGazeX = clamp((clientX - cx) / 360, -1, 1);
+    this.targetGazeY = clamp((clientY - cy) / 280, -1, 1);
+    this.manualGazeTimer = 1.6;
   }
 
   /** 眼鏡キラリ演出 */
   public triggerGlassesGlint(): void {
     this.glintProgress = 0;
+  }
+
+  /** ウィンク＆キラリ（片目をキュッと閉じて小首を傾げるかわいいモーション） */
+  public playWink(durationMs = 2000): void {
+    this.activePose = "wink";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(0.8, durationMs / 1000);
+    this.tempExpression = null;
+    this.tempExprTimer = 0;
+    this.targetSmileLift = 6.5;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.55;
+    this.triggerGlassesGlint();
+    this.spawnHearts(2);
+    this.spawnSparkles(3);
+  }
+
+  /** 照れモジモジ（ほっぺ真っ赤で視線をそらし、体を小さく揺らすかわいいモーション） */
+  public playShy(durationMs = 2800): void {
+    this.activePose = "shy";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(1.2, durationMs / 1000);
+    this.tempExpression = null;
+    this.tempExprTimer = 0;
+    this.targetSmileLift = 4.2;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 1.0;
+    this.spawnHearts(4);
+  }
+
+  /** うとうと居眠り（コックリ…コックリ…→最後にハッと飛び起きて照れるモーション） */
+  public playSleepy(durationMs = 4200): void {
+    this.activePose = "sleepy";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(2.6, durationMs / 1000);
+    this.tempExpression = null;
+    this.tempExprTimer = 0;
+    this.targetSmileLift = 0.5;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.18;
+    this.spawnZzz();
+  }
+
+  /** ご機嫌ルンルン揺れ（にっこり笑顔でリズムよく左右に揺れて音符が舞うモーション） */
+  public playHappySway(durationMs = 3200): void {
+    this.activePose = "happy_sway";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(1.4, durationMs / 1000);
+    this.tempExpression = "happy";
+    this.tempExprTimer = this.poseDuration;
+    this.targetSmileLift = 7.0;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.65;
+    this.spawnNotes(4);
+    this.spawnSparkles(4);
+  }
+
+  /** 胸に手を当てる（光の演出なしで両手を胸に優しく添えてほっと微笑むモーション） */
+  public playHandOnChest(durationMs = 2600): void {
+    this.activePose = "hand_on_chest";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(1.2, durationMs / 1000);
+    this.tempExpression = null;
+    this.tempExprTimer = 0;
+    this.targetSmileLift = 5.5;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.42;
+  }
+
+  /** 胸に手を当ててにっこり（両手を胸に添えて目を閉じた優しい笑顔でうなずく） */
+  public playHandOnChestSmile(durationMs = 2600): void {
+    this.activePose = "hand_on_chest_smile";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(1.2, durationMs / 1000);
+    this.tempExpression = "happy";
+    this.tempExprTimer = this.poseDuration;
+    this.targetSmileLift = 7.2;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.65;
+    this.spawnSparkles(3);
+  }
+
+  /** 頭なでなでリアクション（頭タップ向け：目を細めて嬉しそうに揺れ、ハート＆キラキラ） */
+  public playHeadPat(durationMs = 2400): void {
+    this.activePose = "head_pat";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(1.2, durationMs / 1000);
+    this.tempExpression = "happy";
+    this.tempExprTimer = this.poseDuration;
+    this.targetSmileLift = 7.0;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.88;
+    this.spawnHearts(3);
+    this.spawnSparkles(3);
+  }
+
+  /** くすぐったいリアクション（ほっぺ・体タップ向け：肩をすくめてクスクス揺れて笑う） */
+  public playTickle(durationMs = 1900): void {
+    this.activePose = "tickle";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(1.0, durationMs / 1000);
+    this.tempExpression = "happy";
+    this.tempExprTimer = this.poseDuration;
+    this.targetSmileLift = 7.5;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.78;
+    this.bodyBounceVel -= 90;
+    this.tailAngleVel += 2.6;
+    this.spawnNotes(2);
+    this.spawnSparkles(2);
+  }
+
+  /** びっくりツン（不意のタップ向け：ぴょこんと跳ねて驚き顔＋「！」マーク） */
+  public playPokeSurprised(durationMs = 1600): void {
+    this.activePose = "poke_surprised";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(0.9, durationMs / 1000);
+    this.tempExpression = "surprised";
+    this.tempExprTimer = Math.min(1.15, this.poseDuration);
+    this.targetSmileLift = 0;
+    this.targetBlush = 0.52;
+    this.bodyBounceVel -= 250;
+    this.headOffsetYVel -= 140;
+    this.tailAngleVel -= 4.5;
+    this.triggerGlassesGlint();
+    this.spawnBang();
+  }
+
+  /** ペコリお辞儀（挨拶・コメント感謝タップ向け：にっこり丁寧にお辞儀） */
+  public playBow(durationMs = 2200): void {
+    this.activePose = "bow";
+    this.poseElapsed = 0;
+    this.poseDuration = Math.max(1.2, durationMs / 1000);
+    this.tempExpression = "happy";
+    this.tempExprTimer = this.poseDuration;
+    this.targetSmileLift = 6.8;
+    this.smileDecayTimer = this.poseDuration;
+    this.targetBlush = 0.55;
+    this.spawnSparkles(4);
+  }
+
+  /**
+   * タップ／クリックされた画面座標に応じて部位別リアクションを自動再生する。
+   * 戻り値は再生したポーズ名。
+   */
+  public onTapPoint(clientX: number, clientY: number): AvatarPose {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      this.playPokeSurprised();
+      return "poke_surprised";
+    }
+    const relY = clamp((clientY - rect.top) / rect.height, 0, 1);
+    const isBust = this.cropMode === "bust";
+    // 頭頂部〜おでこ付近：頭なでなで
+    if (relY < (isBust ? 0.28 : 0.19)) {
+      this.playHeadPat();
+      return "head_pat";
+    }
+    // 顔〜ほっぺ付近：くすぐったい / ウィンクを交互気味に
+    if (relY < (isBust ? 0.62 : 0.40)) {
+      if (Math.random() < 0.55) {
+        this.playTickle();
+        return "tickle";
+      }
+      this.playWink();
+      return "wink";
+    }
+    // 胸〜体付近：胸に手＋にっこり / びっくりツン / 照れ
+    const r = Math.random();
+    if (r < 0.45) {
+      this.playHandOnChestSmile();
+      return "hand_on_chest_smile";
+    }
+    if (r < 0.78) {
+      this.playPokeSurprised();
+      return "poke_surprised";
+    }
+    this.playShy();
+    return "shy";
+  }
+
+  /** 天候連動のコミカルアニメーションを設定する */
+  public setWeather(weather: AvatarWeather): void {
+    if (this.weather === weather) return;
+    this.weather = weather;
+    this.weatherElapsed = 0;
+    this.snowShakeTimer = 0;
+    this.rainShakeTimer = 0;
+    this.thunderFlash = 0;
+    this.weatherHeadShakeX = 0;
+    this.weatherHeadTilt = 0;
+    this.weatherBodyShiverX = 0;
+    this.weatherBodySquishY = 0;
+    this.hairDrops = [];
+    this.weatherParticles = [];
+
+    if (weather === "snow" || weather === "heavy_snow") {
+      this.snowPile = weather === "heavy_snow" ? 0.32 : 0.22;
+      this.breathCooldown = 1.0;
+    } else {
+      this.snowPile = 0;
+    }
+
+    if (weather === "fog") {
+      this.fogCycle = 1.2;
+      this.fogLevel = 0.28;
+    } else {
+      this.fogCycle = 0;
+      this.fogLevel = 0;
+    }
+
+    if (weather === "thunder") {
+      this.thunderTimer = 1.2;
+    } else if (weather === "clear") {
+      this.clearCheerCooldown = 1.4;
+      this.triggerGlassesGlint();
+    } else if (
+      weather === "drizzle" ||
+      weather === "rain" ||
+      weather === "heavy_rain" ||
+      weather === "freezing_rain"
+    ) {
+      this.rainShakeCooldown = 4.2;
+      this.breathCooldown = 1.2;
+      this.hairWetness = weather === "heavy_rain" ? 0.65 : 0.38;
+      this.spawnHairDrop();
+      if (weather === "heavy_rain" || weather === "rain") {
+        this.spawnHairDrop();
+      }
+    } else {
+      this.hairWetness = 0;
+    }
+  }
+
+  /** 現在の天候設定を取得する */
+  public getWeather(): AvatarWeather {
+    return this.weather;
+  }
+
+  /** 現在の天候に応じたコミカルリアクションを即時トリガーする */
+  public triggerWeatherAction(): void {
+    switch (this.weather) {
+      case "snow":
+      case "heavy_snow":
+        this.startSnowShakeOff();
+        break;
+      case "fog":
+        this.fogCycle = 7.4;
+        this.fogLevel = 0;
+        this.triggerGlassesGlint();
+        this.setExpression("happy", 1200);
+        break;
+      case "drizzle":
+      case "rain":
+      case "heavy_rain":
+      case "freezing_rain":
+        this.rainShakeTimer = 0.55;
+        this.hairDrops = [];
+        this.spawnHairSplashBurst();
+        break;
+      case "thunder":
+        this.triggerThunderShock();
+        break;
+      case "clear":
+        this.triggerGlassesGlint();
+        this.spawnNotes(2);
+        this.spawnSparkles(3);
+        this.setExpression("happy", 1400);
+        break;
+      case "partly_cloudy":
+      case "cloudy":
+        this.headOffsetYVel -= 40;
+        this.triggerGlassesGlint();
+        break;
+      default:
+        break;
+    }
   }
 
   /** 両手を顔の高さで振る「バイバイ」モーションを再生 */
@@ -654,6 +999,54 @@ export class Live2DAvatar {
     }
   }
 
+  private spawnHearts(count: number): void {
+    const colors = ["#fb7185", "#f472b6", "#fda4af"];
+    for (let i = 0; i < count; i++) {
+      this.particles.push({
+        kind: "heart",
+        x: 378 + (Math.random() - 0.5) * 280,
+        y: 170 + Math.random() * 120,
+        vx: (Math.random() - 0.5) * 32,
+        vy: -46 - Math.random() * 34,
+        size: 16 + Math.random() * 10,
+        life: 0,
+        maxLife: 1.35 + Math.random() * 0.55,
+        rot: (Math.random() - 0.5) * 0.35,
+        color: colors[Math.floor(Math.random() * colors.length)],
+      });
+    }
+  }
+
+  private spawnZzz(): void {
+    this.particles.push({
+      kind: "zzz",
+      x: 495 + (Math.random() - 0.5) * 24,
+      y: 145 + (Math.random() - 0.5) * 16,
+      vx: 16 + Math.random() * 12,
+      vy: -34 - Math.random() * 12,
+      size: 24 + Math.random() * 10,
+      life: 0,
+      maxLife: 1.55,
+      rot: -0.1,
+      color: "#60a5fa",
+    });
+  }
+
+  private spawnBang(): void {
+    this.particles.push({
+      kind: "bang",
+      x: 525,
+      y: 122,
+      vx: 10,
+      vy: -24,
+      size: 52,
+      life: 0,
+      maxLife: 0.95,
+      rot: 0.14,
+      color: "#f59e0b",
+    });
+  }
+
   private loop(now: number): void {
     if (this.destroyed) return;
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
@@ -675,13 +1068,32 @@ export class Live2DAvatar {
       }
     }
 
-    // アクティブポーズ（バイバイ / 頑張って！ / 光吹きかけ / 光受け取り）の進行管理
+    // アクティブポーズ（バイバイ / 頑張って！ / 光吹きかけ / 光受け取り / かわいい系）の進行管理
     if (this.activePose !== "idle") {
+      const prevElapsed = this.poseElapsed;
       this.poseElapsed += dt;
       if (this.activePose === "thumbsup_blow") {
         this.updateFairyBlow(dt);
       } else if (this.activePose === "receive_light") {
         this.updateReceiveLight(dt);
+      } else if (this.activePose === "sleepy") {
+        if (prevElapsed < 1.15 && this.poseElapsed >= 1.15) this.spawnZzz();
+        if (prevElapsed < 2.25 && this.poseElapsed >= 2.25) this.spawnZzz();
+        const wakeAt = Math.max(1.5, this.poseDuration - 0.85);
+        if (prevElapsed < wakeAt && this.poseElapsed >= wakeAt) {
+          this.bodyBounceVel -= 220;
+          this.headOffsetYVel -= 130;
+          this.tailAngleVel += 3.8;
+          this.tempExpression = "surprised";
+          this.tempExprTimer = 0.85;
+          this.targetBlush = 0.85;
+          this.spawnSweat();
+        }
+      } else if (this.activePose === "shy") {
+        if (prevElapsed < 1.2 && this.poseElapsed >= 1.2) this.spawnHearts(2);
+      } else if (this.activePose === "happy_sway") {
+        if (prevElapsed < 1.1 && this.poseElapsed >= 1.1) this.spawnNotes(2);
+        if (prevElapsed < 2.2 && this.poseElapsed >= 2.2) this.spawnSparkles(3);
       }
       if (this.poseElapsed >= this.poseDuration) {
         this.activePose = "idle";
@@ -716,12 +1128,22 @@ export class Live2DAvatar {
       this.manualGazeTimer = Math.max(0, this.manualGazeTimer - dt);
     }
 
+    // 天候コミカルアニメーションの更新
+    this.updateWeather(dt);
+
     // 反転時はマウス視線追従の左右も反転させて自然にカーソル方向を見る
     let gxTarget = this.flipX ? -this.targetGazeX : this.targetGazeX;
     let gyTarget = this.targetGazeY;
     if (!this.trackMouse && this.manualGazeTimer <= 0) {
       gxTarget = Math.sin(this.elapsed * 0.7) * 0.22;
       gyTarget = Math.cos(this.elapsed * 0.5) * 0.14;
+    }
+    // 天候に応じたコミカル視線オーバーライド（ポーズ未実行時）
+    if (this.activePose === "idle") {
+      if (this.weather === "fog" && this.fogLevel > 0.52) {
+        gxTarget = Math.sin(this.weatherElapsed * 2.8) * 0.75;
+        gyTarget = 0.12 + Math.cos(this.weatherElapsed * 2.1) * 0.18;
+      }
     }
     // 光吹きかけ・光受け取り中は視線で光を追う！
     if (this.activePose === "thumbsup_blow") {
@@ -738,7 +1160,6 @@ export class Live2DAvatar {
     } else if (this.activePose === "receive_light") {
       const t = this.poseElapsed;
       if (t < 1.15) {
-        // 左から近づいてくる光を視線で追う
         const p = clamp(t / 1.15, 0, 1);
         gxTarget = lerp(-0.95, 0.0, p);
         gyTarget = lerp(0.0, 0.55, p);
@@ -746,6 +1167,12 @@ export class Live2DAvatar {
         gxTarget = 0;
         gyTarget = 0.35;
       }
+    } else if (this.activePose === "shy") {
+      gxTarget = 0.55 * Math.sin(this.poseElapsed * 1.4);
+      gyTarget = 0.42;
+    } else if (this.activePose === "wink") {
+      gxTarget = 0;
+      gyTarget = -0.05;
     }
     this.gazeX = lerp(this.gazeX, gxTarget, clamp(dt * 7.5, 0, 1));
     this.gazeY = lerp(this.gazeY, gyTarget, clamp(dt * 7.5, 0, 1));
@@ -879,8 +1306,6 @@ export class Live2DAvatar {
         : (ch - view.h * scale) * 0.5 - view.y * scale;
 
     ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
     if (this.flipX) {
       ctx.translate(cw, 0);
       ctx.scale(-1, 1);
@@ -930,21 +1355,99 @@ export class Live2DAvatar {
     } else if (this.activePose === "receive_light") {
       const t = this.poseElapsed;
       if (t >= 1.05 && t < 2.65) {
-        // 胸に光が吸い込まれる瞬間にそっと受け止める優しいうなずき＆胸の引き寄せ
         const rEnv = Math.sin(clamp((t - 1.05) / 1.6, 0, 1) * Math.PI);
         poseHeadNodY = 8.5 * rEnv;
         poseHeadTilt = 0.035 * rEnv;
         posePullY = 4.5 * rEnv;
         poseScaleY = 1 - 0.012 * rEnv;
       }
+    } else if (this.activePose === "wink") {
+      const env =
+        Math.min(1, this.poseElapsed * 5.0) *
+        Math.min(1, (this.poseDuration - this.poseElapsed) * 4.0);
+      poseHeadTilt = -0.085 * env;
+      poseHeadNodY = -4 * env;
+      poseScaleY = 1 + 0.012 * env;
+    } else if (this.activePose === "shy") {
+      const env =
+        Math.min(1, this.poseElapsed * 4.0) *
+        Math.min(1, (this.poseDuration - this.poseElapsed) * 3.5);
+      poseHeadTilt = Math.sin(this.poseElapsed * 4.8) * 0.065 * env;
+      poseHeadNodY = 8 * env;
+      posePullY = 6 * env;
+      poseScaleY = 1 - 0.014 * env;
+    } else if (this.activePose === "sleepy") {
+      const wakeAt = Math.max(1.5, this.poseDuration - 0.85);
+      if (this.poseElapsed < wakeAt) {
+        const p = this.poseElapsed / wakeAt;
+        const nod = Math.sin(p * Math.PI * 2) * 0.5 + 0.5;
+        const env = Math.min(1, this.poseElapsed * 2.5);
+        poseHeadNodY = (10 + nod * 18) * env;
+        poseHeadTilt = (0.04 + nod * 0.08) * env;
+        posePullY = (4 + nod * 6) * env;
+      }
+    } else if (this.activePose === "happy_sway") {
+      const env =
+        Math.min(1, this.poseElapsed * 4.5) *
+        Math.min(1, (this.poseDuration - this.poseElapsed) * 3.5);
+      const sway = Math.sin(this.poseElapsed * 5.6);
+      const hop = Math.abs(Math.sin(this.poseElapsed * 5.6));
+      poseHeadTilt = sway * 0.095 * env;
+      posePullY = -hop * 12 * env;
+      poseScaleY = 1 + hop * 0.018 * env;
+    } else if (
+      this.activePose === "hand_on_chest" ||
+      this.activePose === "hand_on_chest_smile"
+    ) {
+      const env =
+        Math.min(1, this.poseElapsed * 3.8) *
+        Math.min(1, (this.poseDuration - this.poseElapsed) * 3.0);
+      const gentle = Math.sin(this.poseElapsed * 2.2) * 0.5 + 0.5;
+      poseHeadNodY = (5.5 + gentle * 3.5) * env;
+      poseHeadTilt = 0.042 * env;
+      posePullY = 3.5 * env;
+      poseScaleY = 1 - 0.01 * env;
+    } else if (this.activePose === "head_pat") {
+      // なでられて嬉しそうに頭をスリスリ左右に揺らしながら少し沈む
+      const env =
+        Math.min(1, this.poseElapsed * 4.5) *
+        Math.min(1, (this.poseDuration - this.poseElapsed) * 3.5);
+      poseHeadTilt = Math.sin(this.poseElapsed * 6.2) * 0.08 * env;
+      poseHeadNodY = (11 + Math.sin(this.poseElapsed * 12.4) * 3.5) * env;
+      posePullY = 6 * env;
+      poseScaleY = 1 - 0.016 * env;
+    } else if (this.activePose === "tickle") {
+      // くすぐったくて肩をすくめながらクスクス小刻みに揺れる
+      const env =
+        Math.min(1, this.poseElapsed * 5.5) *
+        Math.min(1, (this.poseDuration - this.poseElapsed) * 3.5);
+      poseHeadTilt = Math.sin(this.poseElapsed * 16) * 0.065 * env;
+      poseHeadNodY = (6 + Math.abs(Math.sin(this.poseElapsed * 16)) * 5) * env;
+      posePullY = 8 * env;
+      poseScaleY = 1 - 0.022 * env;
+      poseScaleX = 1 + 0.014 * env;
+    } else if (this.activePose === "poke_surprised") {
+      // ビクッと一瞬すくんで揺れ戻る
+      const decay = Math.exp(-this.poseElapsed * 4.2);
+      poseHeadTilt = Math.sin(this.poseElapsed * 24) * 0.055 * decay;
+    } else if (this.activePose === "bow") {
+      // 滑らかに深くお辞儀して戻る
+      const p = clamp(this.poseElapsed / this.poseDuration, 0, 1);
+      const bowCurve = Math.sin(p * Math.PI);
+      const ease = bowCurve * bowCurve;
+      poseHeadNodY = 34 * ease;
+      poseHeadTilt = 0.09 * ease;
+      posePullY = 14 * ease;
+      poseScaleY = 1 - 0.026 * ease;
     }
 
-    const bodyScaleY = (1 + breath * 0.008) * poseScaleY;
-    const bodyScaleX = (1 - breath * 0.004) * poseScaleX;
-    const bodyShiftY = this.bodyBounceY + breath * 2.0 + posePullY;
+    const bodyScaleY = (1 + breath * 0.008) * poseScaleY * (1 - this.weatherBodySquishY);
+    const bodyScaleX = (1 - breath * 0.004) * poseScaleX * (1 + this.weatherBodySquishY * 0.5);
+    const bodyShiftY = this.bodyBounceY + breath * 2.0 + posePullY + this.weatherBodySquishY * 14;
 
-    const headTx = this.headOffsetX;
+    const headTx = this.headOffsetX + this.weatherHeadShakeX;
     const headTy = bodyShiftY + this.headOffsetY + poseHeadNodY;
+    const totalHeadTilt = this.headAngle + poseHeadTilt + this.weatherHeadTilt;
 
     const drawSidetail = () => {
       ctx.save();
@@ -957,7 +1460,7 @@ export class Live2DAvatar {
 
     // 1. 体レイヤー（ポーズに応じて通常 / バイバイ / 頑張って！を切り替え）
     ctx.save();
-    ctx.translate(378, 980 + bodyShiftY);
+    ctx.translate(378 + this.weatherBodyShiverX, 980 + bodyShiftY);
     ctx.rotate(this.bodyTilt + poseHeadTilt * 0.25);
     ctx.scale(bodyScaleX, bodyScaleY);
     ctx.translate(-378, -980);
@@ -978,10 +1481,19 @@ export class Live2DAvatar {
       ctx.drawImage(this.parts.bodyCheer, 0, 0, SRC_W, SRC_H);
     } else if (this.activePose === "thumbsup_blow") {
       ctx.drawImage(this.parts.bodyThumbsUp ?? this.parts.bodyCheer, 0, 0, SRC_W, SRC_H);
-    } else if (this.activePose === "receive_light" && this.poseElapsed >= 1.0) {
+    } else if (
+      this.activePose === "hand_on_chest" ||
+      this.activePose === "hand_on_chest_smile" ||
+      (this.activePose === "receive_light" && this.poseElapsed >= 1.0)
+    ) {
       ctx.drawImage(this.parts.bodyReceive ?? this.parts.bodyCheer, 0, 0, SRC_W, SRC_H);
     } else {
       ctx.drawImage(this.parts.body, 0, 0, SRC_W, SRC_H);
+    }
+
+    // 雪・大雪時：両肩に積もるふわふわ雪（体と一緒に揺れる）
+    if (this.snowPile > 0.04) {
+      this.drawShoulderSnow(ctx, this.snowPile);
     }
     ctx.restore();
 
@@ -1018,8 +1530,12 @@ export class Live2DAvatar {
       ctx.restore();
     }
 
-    // 「光受け取り（両手添え）」時：右前腕＋開いた右手を後ろ髪のさらに手前に描画
-    if (this.activePose === "receive_light" && this.poseElapsed >= 1.0) {
+    // 「胸に手を当てる」／「光受け取り（両手添え）」時：右前腕＋開いた右手を後ろ髪のさらに手前に描画
+    if (
+      this.activePose === "hand_on_chest" ||
+      this.activePose === "hand_on_chest_smile" ||
+      (this.activePose === "receive_light" && this.poseElapsed >= 1.0)
+    ) {
       const overlay = this.parts.receiveArmRight ?? this.parts.cheerArmRight;
       ctx.save();
       ctx.translate(378, 980 + bodyShiftY);
@@ -1033,21 +1549,39 @@ export class Live2DAvatar {
     // 3. 頭部レイヤー
     ctx.save();
     ctx.translate(NECK_PIVOT.x + headTx, NECK_PIVOT.y + headTy);
-    ctx.rotate(this.headAngle + poseHeadTilt);
+    ctx.rotate(totalHeadTilt);
     ctx.translate(-NECK_PIVOT.x, -NECK_PIVOT.y);
 
     // 頭部ベース（元絵のまつ毛・二重・眼鏡フレーム・髪がそのまま！）
     ctx.drawImage(this.parts.headBase, 0, 0, SRC_W, SRC_H);
 
-    // ほっぺの赤み
-    if (this.blushIntensity > 0.02) {
-      this.drawBlush(ctx, this.blushIntensity);
+    // ほっぺの赤み（雪・凍雨の寒さ時はほんのりピンクを足す）
+    const coldBlush =
+      this.weather === "snow" ||
+      this.weather === "heavy_snow" ||
+      this.weather === "freezing_rain"
+        ? 0.42
+        : 0;
+    const effectiveBlush = Math.max(this.blushIntensity, coldBlush);
+    if (effectiveBlush > 0.02) {
+      this.drawBlush(ctx, effectiveBlush);
     }
 
     // 左右の目（元絵のまつ毛＆眼鏡を活かした瞳アニメーション）
     const expr = this.getActiveExpression();
     this.drawEye(ctx, LEFT_EYE, this.parts.irisLeft, expr, false);
     this.drawEye(ctx, RIGHT_EYE, this.parts.irisRight, expr, true);
+
+    // 霧時：眼鏡レンズの真っ白曇りエフェクト
+    if (this.fogLevel > 0.02) {
+      this.drawGlassesFog(ctx, LEFT_EYE, this.fogLevel);
+      this.drawGlassesFog(ctx, RIGHT_EYE, this.fogLevel);
+    }
+
+    // 雨系：髪が濡れたツヤ＆毛先に溜まってポタッと落ちる雫（レンズは変えない）
+    if (this.hairWetness > 0.04 || this.hairDrops.length > 0) {
+      this.drawWetHairAndDrops(ctx);
+    }
 
     // 眼鏡キラリ演出
     if (this.glintProgress >= 0 && this.glintProgress <= 1.1) {
@@ -1058,7 +1592,27 @@ export class Live2DAvatar {
     // 口（驚き・ミス以外は元絵の mouth_normal.png のまま口角だけ自然に変化）
     this.drawMouth(ctx, expr, this.smileLift);
 
+    // 雪・大雪時：頭頂部に積もるモコモコ雪（頭と一緒に傾き・揺れる）
+    if (this.snowPile > 0.04) {
+      this.drawHeadSnow(ctx, this.snowPile);
+    }
+
+    // 霧で前が見えない時のコミカル「？」マーク
+    if (this.weather === "fog" && this.fogLevel > 0.56) {
+      this.drawFogQuestionMark(ctx, (this.fogLevel - 0.56) / 0.44);
+    }
+
+    // 雷ショック時の髪の静電気スパーク⚡
+    if (this.thunderFlash > 0.05) {
+      this.drawThunderSparks(ctx, this.thunderFlash);
+    }
+
     ctx.restore();
+
+    // 3.8 キャラクター由来パーティクル（払い落とした雪塊・白い息・髪から落ちる雫・静電気）
+    if (this.weatherParticles.length > 0) {
+      this.drawWeatherOverlay(ctx);
+    }
 
     // 4. パーティクルエフェクト
     this.drawParticles(ctx);
@@ -1115,8 +1669,13 @@ export class Live2DAvatar {
       return g;
     };
 
-    // 1. 笑顔・応援の上品なにっこり目（⌒ ⌒）
-    if (expr === "happy" || expr === "cheer") {
+    // 1. 笑顔・応援の上品なにっこり目（⌒ ⌒）、またはウィンク時の右目
+    const isWinkClosed =
+      this.activePose === "wink" &&
+      isRight &&
+      this.poseElapsed > 0.12 &&
+      this.poseElapsed < this.poseDuration - 0.16;
+    if (expr === "happy" || expr === "cheer" || isWinkClosed) {
       ctx.fillStyle = makeSkinGrad();
       ctx.fillRect(
         eye.lensCx - eye.lensR,
@@ -1200,9 +1759,17 @@ export class Live2DAvatar {
       return;
     }
 
-    // 4. まばたき（上から肌色の上まぶたが自然に降りてくる）
-    if (this.blinkValue > 0.02) {
-      const lidY = lerp(eye.lashTopY - 2, eye.irisCy + 14, this.blinkValue);
+    // 4. まばたき・うとうと半目（上から肌色の上まぶたが自然に降りてくる）
+    let effectiveBlink = this.blinkValue;
+    if (this.activePose === "sleepy") {
+      const wakeAt = Math.max(1.5, this.poseDuration - 0.85);
+      if (this.poseElapsed < wakeAt) {
+        const drowsy = 0.68 + Math.sin(this.poseElapsed * 2.4) * 0.28;
+        effectiveBlink = Math.max(effectiveBlink, clamp(drowsy, 0.55, 0.98));
+      }
+    }
+    if (effectiveBlink > 0.02) {
+      const lidY = lerp(eye.lashTopY - 2, eye.irisCy + 14, effectiveBlink);
       ctx.fillStyle = makeSkinGrad();
       ctx.beginPath();
       ctx.moveTo(eye.lensCx - eye.lensR, eye.lensCy - eye.lensR);
@@ -1210,7 +1777,7 @@ export class Live2DAvatar {
       ctx.lineTo(eye.lensCx + eye.lensR, lidY);
       ctx.quadraticCurveTo(
         eye.irisCx,
-        lidY + (this.blinkValue > 0.6 ? 7 : -6),
+        lidY + (effectiveBlink > 0.6 ? 7 : -6),
         eye.lensCx - eye.lensR,
         lidY
       );
@@ -1218,9 +1785,9 @@ export class Live2DAvatar {
       ctx.fill();
 
       // 閉じた／閉じる途中のまつ毛ライン
-      if (this.blinkValue > 0.25) {
+      if (effectiveBlink > 0.25) {
         ctx.strokeStyle = "#291a17";
-        ctx.lineWidth = lerp(4.2, 5.2, this.blinkValue);
+        ctx.lineWidth = lerp(4.2, 5.2, effectiveBlink);
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(eye.irisCx - 25, lidY - 1);
@@ -1707,8 +2274,591 @@ export class Live2DAvatar {
         ctx.fillStyle = p.color;
         ctx.font = `bold ${Math.round(p.size)}px sans-serif`;
         ctx.fillText("♪", -p.size * 0.3, p.size * 0.3);
+      } else if (p.kind === "heart") {
+        const s = p.size * 0.55;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(0, s * 0.85);
+        ctx.bezierCurveTo(-s * 1.35, -s * 0.1, -s * 0.85, -s * 1.2, 0, -s * 0.35);
+        ctx.bezierCurveTo(s * 0.85, -s * 1.2, s * 1.35, -s * 0.1, 0, s * 0.85);
+        ctx.closePath();
+        ctx.fill();
+      } else if (p.kind === "zzz") {
+        ctx.font = `900 ${Math.round(p.size)}px 'Segoe UI', sans-serif`;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "#ffffff";
+        ctx.strokeText("Z", -p.size * 0.3, p.size * 0.3);
+        ctx.fillStyle = p.color;
+        ctx.fillText("Z", -p.size * 0.3, p.size * 0.3);
+      } else if (p.kind === "bang") {
+        ctx.font = `900 ${Math.round(p.size)}px 'Segoe UI', sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = "#ffffff";
+        ctx.strokeText("！", 0, 0);
+        ctx.fillStyle = p.color;
+        ctx.fillText("！", 0, 0);
       }
       ctx.restore();
     }
+  }
+
+  // =========================================================================
+  // コミカル天候アニメーション（更新・描画）
+  // =========================================================================
+
+  private spawnHairDrop(): void {
+    // 前髪・左右サイドの髪の毛先ポイント（数を絞って大きめのぷるんとした雫にする）
+    const anchors = [
+      { x: 244, y: 304 },
+      { x: 258, y: 348 },
+      { x: 326, y: 214 },
+      { x: 486, y: 312 },
+      { x: 472, y: 352 },
+    ];
+    const a = anchors[Math.floor(Math.random() * anchors.length)];
+    this.hairDrops.push({
+      x: a.x + (Math.random() - 0.5) * 10,
+      y: a.y + (Math.random() - 0.5) * 8,
+      r: 7.8 + Math.random() * 2.8,
+      progress: 0,
+      speed: 0.38 + Math.random() * 0.28,
+    });
+  }
+
+  private spawnBreathPuff(): void {
+    this.weatherParticles.push({
+      kind: "breath",
+      x: MOUTH_CENTER.x + (Math.random() - 0.5) * 10,
+      y: MOUTH_CENTER.y + 8,
+      vx: -18 - Math.random() * 18,
+      vy: -22 - Math.random() * 14,
+      size: 14 + Math.random() * 6,
+      life: 0,
+      maxLife: 1.45,
+      rot: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private startSnowShakeOff(): void {
+    if (this.snowShakeTimer > 0) return;
+    this.snowShakeTimer = 0.72;
+    this.tailAngleVel += 3.2;
+    this.bodyBounceVel -= 90;
+    const pile = Math.max(0.35, this.snowPile);
+    const count = Math.round(10 + pile * 12);
+    for (let i = 0; i < count; i++) {
+      const fromShoulder = i % 3 === 0;
+      const sx = fromShoulder
+        ? i % 2 === 0
+          ? 295 + (Math.random() - 0.5) * 45
+          : 482 + (Math.random() - 0.5) * 45
+        : 378 + (Math.random() - 0.5) * 150;
+      const sy = fromShoulder ? 415 + Math.random() * 14 : 34 + Math.random() * 24;
+      const dir = sx < 378 ? -1 : 1;
+      this.weatherParticles.push({
+        kind: "snowClump",
+        x: sx,
+        y: sy,
+        vx: dir * (70 + Math.random() * 140) + (Math.random() - 0.5) * 40,
+        vy: -90 - Math.random() * 110,
+        size: 5 + Math.random() * 7,
+        life: 0,
+        maxLife: 0.85 + Math.random() * 0.5,
+        rot: Math.random() * Math.PI * 2,
+      });
+    }
+    this.snowPile = 0;
+  }
+
+  private spawnHairSplashBurst(): void {
+    // 頭を振って濡れた髪から雫を弾き飛ばす
+    for (let i = 0; i < 12; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const sx = 378 + side * (95 + Math.random() * 50);
+      const sy = 150 + Math.random() * 190;
+      this.weatherParticles.push({
+        kind: "dropFall",
+        x: sx,
+        y: sy,
+        vx: side * (90 + Math.random() * 120),
+        vy: -60 - Math.random() * 80,
+        size: 3.5 + Math.random() * 3.0,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.25,
+        rot: 0,
+      });
+    }
+  }
+
+  private triggerThunderShock(): void {
+    this.thunderFlash = 1.0;
+    this.bodyBounceVel -= 260;
+    this.headOffsetYVel -= 140;
+    this.tailAngleVel -= 5.2;
+    this.setExpression("surprised", 1300);
+    for (let i = 0; i < 7; i++) {
+      const ang = (Math.PI * 2 * i) / 7 + Math.random() * 0.4;
+      this.weatherParticles.push({
+        kind: "spark",
+        x: 378 + Math.cos(ang) * (125 + Math.random() * 35),
+        y: 220 + Math.sin(ang) * (110 + Math.random() * 35),
+        vx: Math.cos(ang) * 45,
+        vy: Math.sin(ang) * 45,
+        size: 14 + Math.random() * 10,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.25,
+        rot: Math.random() * Math.PI,
+      });
+    }
+  }
+
+  private updateWeather(dt: number): void {
+    this.weatherElapsed += dt;
+
+    let targetShakeX = 0;
+    let targetTilt = 0;
+    let targetShiverX = 0;
+    let targetSquishY = 0;
+
+    // 1. 雪・大雪：頭と肩に雪が積もり、満タンでブルブル払い落とし（別モーション再生中は終了まで待機）
+    const isPoseBusy = this.activePose !== "idle";
+    if (this.weather === "snow" || this.weather === "heavy_snow") {
+      const isHeavy = this.weather === "heavy_snow";
+      if (this.snowShakeTimer > 0) {
+        this.snowShakeTimer = Math.max(0, this.snowShakeTimer - dt);
+        const env = Math.sin((this.snowShakeTimer / 0.72) * Math.PI);
+        targetShakeX = Math.sin(this.weatherElapsed * 44) * 14 * env;
+        targetTilt = Math.sin(this.weatherElapsed * 44) * 0.085 * env;
+        targetShiverX = Math.sin(this.weatherElapsed * 44) * 6 * env;
+      } else {
+        const rate = isHeavy ? 0.19 : 0.11;
+        this.snowPile = Math.min(1, this.snowPile + rate * dt);
+        const shiverPulse = Math.max(0, Math.sin(this.weatherElapsed * 1.4) - 0.65) / 0.35;
+        targetShiverX = Math.sin(this.weatherElapsed * 52) * 2.6 * shiverPulse;
+        targetSquishY = 0.012 * (0.4 + this.snowPile * 0.6);
+        if (this.snowPile >= 1 && !isPoseBusy) {
+          this.startSnowShakeOff();
+        }
+      }
+
+      this.breathCooldown -= dt;
+      if (this.breathCooldown <= 0) {
+        this.spawnBreathPuff();
+        this.breathCooldown = (isHeavy ? 2.6 : 3.6) + Math.random() * 1.6;
+      }
+    } else {
+      this.snowPile = Math.max(0, this.snowPile - dt * 1.5);
+    }
+
+    // 2. 霧：眼鏡がじわじわ真っ白に曇り、首を傾げてキョロキョロ→キュッと晴れるループ
+    if (this.weather === "fog") {
+      this.fogCycle += dt;
+      if (this.fogCycle < 3.4) {
+        this.fogLevel = lerp(this.fogLevel, clamp(this.fogCycle / 3.0, 0, 0.94), clamp(dt * 4, 0, 1));
+      } else if (this.fogCycle < 7.2) {
+        this.fogLevel = lerp(this.fogLevel, 0.94, clamp(dt * 4, 0, 1));
+        if (!isPoseBusy) {
+          targetTilt = Math.sin((this.fogCycle - 3.4) * 2.4) * 0.085;
+        }
+      } else if (this.fogCycle < 9.2) {
+        if (this.fogLevel > 0.4) {
+          this.triggerGlassesGlint();
+          if (!isPoseBusy) {
+            this.setExpression("happy", 1100);
+          }
+        }
+        this.fogLevel = Math.max(0, this.fogLevel - dt * 2.4);
+      } else {
+        this.fogCycle = 0;
+      }
+    } else {
+      this.fogLevel = Math.max(0, this.fogLevel - dt * 2.5);
+    }
+
+    // 3. 小雨・雨・大雨・凍雨：髪が濡れて毛先から雫がポタッと落ちる＋頭を振って水弾き（レンズは変えない）
+    const isRainy =
+      this.weather === "drizzle" ||
+      this.weather === "rain" ||
+      this.weather === "heavy_rain" ||
+      this.weather === "freezing_rain";
+    if (isRainy) {
+      const targetWet =
+        this.weather === "heavy_rain" ? 1.0 : this.weather === "rain" || this.weather === "freezing_rain" ? 0.72 : 0.42;
+      this.hairWetness = lerp(this.hairWetness, targetWet, clamp(dt * 0.8, 0, 1));
+      const intensity =
+        this.weather === "heavy_rain" ? 2.2 : this.weather === "rain" || this.weather === "freezing_rain" ? 1.2 : 0.55;
+      if (this.rainShakeTimer > 0) {
+        this.rainShakeTimer = Math.max(0, this.rainShakeTimer - dt);
+        const env = Math.sin((this.rainShakeTimer / 0.55) * Math.PI);
+        targetShakeX = Math.sin(this.weatherElapsed * 42) * 11 * env;
+        targetTilt = Math.sin(this.weatherElapsed * 42) * 0.07 * env;
+      } else {
+        if (this.weather === "heavy_rain" || this.weather === "freezing_rain") {
+          targetSquishY = 0.015;
+          this.rainShakeCooldown -= dt;
+          if (this.rainShakeCooldown <= 0 && !isPoseBusy) {
+            this.rainShakeTimer = 0.55;
+            this.hairDrops = [];
+            this.spawnHairSplashBurst();
+            this.rainShakeCooldown = 5.2 + Math.random() * 2.5;
+          }
+        }
+        if (this.weather === "freezing_rain") {
+          const shiverPulse = Math.max(0, Math.sin(this.weatherElapsed * 1.8) - 0.55) / 0.45;
+          targetShiverX = Math.sin(this.weatherElapsed * 56) * 3.0 * shiverPulse;
+          this.breathCooldown -= dt;
+          if (this.breathCooldown <= 0) {
+            this.spawnBreathPuff();
+            this.breathCooldown = 3.2 + Math.random() * 1.5;
+          }
+        }
+      }
+
+      const maxDrops = this.weather === "heavy_rain" ? 3 : this.weather === "drizzle" ? 1 : 2;
+      this.weatherDropAccum += dt * 0.55 * intensity;
+      while (this.weatherDropAccum >= 1) {
+        this.weatherDropAccum -= 1;
+        if (this.hairDrops.length < maxDrops) {
+          this.spawnHairDrop();
+        }
+      }
+    } else {
+      this.hairWetness = Math.max(0, this.hairWetness - dt * 1.2);
+    }
+
+    // 髪の毛先の雫を膨らませ、満タンでポタッと落下させる
+    for (let i = this.hairDrops.length - 1; i >= 0; i--) {
+      const d = this.hairDrops[i];
+      d.progress += d.speed * dt;
+      if (d.progress >= 1) {
+        this.weatherParticles.push({
+          kind: "dropFall",
+          x: d.x,
+          y: d.y + 6,
+          vx: (Math.random() - 0.5) * 14,
+          vy: 30,
+          size: d.r,
+          life: 0,
+          maxLife: 0.72,
+          rot: 0,
+        });
+        this.hairDrops.splice(i, 1);
+      }
+    }
+
+    // 4. 雷：周期的に稲妻ビクッ＆静電気スパーク（別モーション再生中は終了まで待機）
+    if (this.weather === "thunder") {
+      this.thunderTimer -= dt;
+      if (this.thunderTimer <= 0 && !isPoseBusy) {
+        this.triggerThunderShock();
+        this.thunderTimer = 4.6 + Math.random() * 3.0;
+      }
+    }
+    if (this.thunderFlash > 0) {
+      this.thunderFlash = Math.max(0, this.thunderFlash - dt * 1.45);
+      if (this.thunderFlash > 0.35) {
+        targetShiverX = Math.sin(this.weatherElapsed * 65) * 5 * this.thunderFlash;
+      }
+    }
+
+    // 5. 晴れ：ぽかぽかご機嫌音符＆キラリ
+    if (this.weather === "clear") {
+      this.clearCheerCooldown -= dt;
+      if (this.clearCheerCooldown <= 0) {
+        this.spawnNotes(1);
+        this.spawnSparkles(2);
+        this.triggerGlassesGlint();
+        this.clearCheerCooldown = 4.2 + Math.random() * 2.4;
+      }
+    }
+
+    const k = clamp(dt * 14, 0, 1);
+    this.weatherHeadShakeX = lerp(this.weatherHeadShakeX, targetShakeX, k);
+    this.weatherHeadTilt = lerp(this.weatherHeadTilt, targetTilt, clamp(dt * 8, 0, 1));
+    this.weatherBodyShiverX = lerp(this.weatherBodyShiverX, targetShiverX, k);
+    this.weatherBodySquishY = lerp(this.weatherBodySquishY, targetSquishY, clamp(dt * 6, 0, 1));
+
+    for (let i = this.weatherParticles.length - 1; i >= 0; i--) {
+      const p = this.weatherParticles[i];
+      p.life += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.kind === "snowClump" || p.kind === "dropFall") {
+        p.vy += 320 * dt;
+      } else if (p.kind === "breath") {
+        p.size += 16 * dt;
+        p.vx *= Math.exp(-1.5 * dt);
+      }
+      if (p.life >= p.maxLife) {
+        this.weatherParticles.splice(i, 1);
+      }
+    }
+  }
+
+  private drawSnowMound(
+    ctx: CanvasRenderingContext2D,
+    blobs: { x: number; y: number; rx: number; ry: number }[],
+    scale: number
+  ): void {
+    ctx.save();
+    ctx.fillStyle = "#e0f2fe";
+    ctx.strokeStyle = "#7dd3fc";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    for (const b of blobs) {
+      ctx.moveTo(b.x + b.rx * scale, b.y);
+      ctx.ellipse(b.x, b.y, b.rx * scale, b.ry * scale, 0, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    for (const b of blobs) {
+      const rx = b.rx * scale * 0.88;
+      const ry = b.ry * scale * 0.82;
+      ctx.moveTo(b.x + rx, b.y - 2.5 * scale);
+      ctx.ellipse(b.x, b.y - 2.5 * scale, rx, ry, 0, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawHeadSnow(ctx: CanvasRenderingContext2D, pile: number): void {
+    const s = 0.35 + pile * 0.85;
+    const growY = -pile * 12;
+    this.drawSnowMound(
+      ctx,
+      [
+        { x: 322, y: 45 + growY * 0.4, rx: 28, ry: 15 },
+        { x: 356, y: 34 + growY * 0.8, rx: 34, ry: 19 },
+        { x: 394, y: 33 + growY * 0.9, rx: 36, ry: 20 },
+        { x: 432, y: 43 + growY * 0.5, rx: 28, ry: 15 },
+        { x: 378, y: 26 + growY, rx: 24, ry: 16 },
+      ],
+      s
+    );
+  }
+
+  private drawShoulderSnow(ctx: CanvasRenderingContext2D, pile: number): void {
+    const s = 0.35 + pile * 0.82;
+    const growY = -pile * 7;
+    this.drawSnowMound(
+      ctx,
+      [
+        { x: 288, y: 430 + growY * 0.6, rx: 19, ry: 11 },
+        { x: 308, y: 419 + growY * 0.8, rx: 22, ry: 12 },
+        { x: 326, y: 412 + growY * 0.5, rx: 16, ry: 10 },
+      ],
+      s
+    );
+    this.drawSnowMound(
+      ctx,
+      [
+        { x: 462, y: 410 + growY * 0.5, rx: 17, ry: 10 },
+        { x: 482, y: 416 + growY * 0.8, rx: 22, ry: 12 },
+        { x: 500, y: 425 + growY * 0.6, rx: 18, ry: 11 },
+      ],
+      s
+    );
+  }
+
+  private drawGlassesFog(
+    ctx: CanvasRenderingContext2D,
+    eye: typeof LEFT_EYE,
+    level: number
+  ): void {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(eye.lensCx, eye.lensCy, eye.lensR - 2, 0, Math.PI * 2);
+    ctx.clip();
+
+    const grad = ctx.createRadialGradient(
+      eye.lensCx - 8,
+      eye.lensCy - 8,
+      4,
+      eye.lensCx,
+      eye.lensCy,
+      eye.lensR
+    );
+    grad.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * level).toFixed(3)})`);
+    grad.addColorStop(0.75, `rgba(241, 245, 249, ${(0.88 * level).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(226, 232, 240, ${(0.76 * level).toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(
+      eye.lensCx - eye.lensR,
+      eye.lensCy - eye.lensR,
+      eye.lensR * 2,
+      eye.lensR * 2
+    );
+
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.75 * level).toFixed(3)})`;
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(eye.lensCx - 22, eye.lensCy - 4);
+    ctx.lineTo(eye.lensCx - 4, eye.lensCy - 22);
+    ctx.moveTo(eye.lensCx - 10, eye.lensCy + 14);
+    ctx.lineTo(eye.lensCx + 16, eye.lensCy - 12);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawWetHairAndDrops(ctx: CanvasRenderingContext2D): void {
+    // 1. 髪の上部にしっとり濡れたツヤ＆小さな水玉ハイライト
+    if (this.hairWetness > 0.05) {
+      ctx.save();
+      ctx.globalAlpha = clamp(this.hairWetness * 0.45, 0, 0.45);
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = "round";
+      // 髪のカーブに沿う濡れツヤハイライト
+      ctx.beginPath();
+      ctx.arc(378, 178, 128, -Math.PI * 0.78, -Math.PI * 0.56);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(378, 178, 128, -Math.PI * 0.42, -Math.PI * 0.24);
+      ctx.stroke();
+
+      // 髪についた少し大きめの水滴粒（数は控えめに3粒）
+      const beads = [
+        { x: 268, y: 158, r: 5.2 },
+        { x: 438, y: 112, r: 5.6 },
+        { x: 488, y: 170, r: 4.8 },
+      ];
+      ctx.fillStyle = "rgba(186, 230, 253, 0.9)";
+      for (const b of beads) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 2. 毛先に溜まってポタッと落ちる前の雫
+    for (const d of this.hairDrops) {
+      const grow = 0.4 + d.progress * 0.75;
+      const r = d.r * grow;
+      const y = d.y + d.progress * 10;
+      ctx.save();
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = "rgba(186, 230, 253, 0.88)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.95)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(d.x, y - r * 1.55);
+      ctx.quadraticCurveTo(d.x + r, y, d.x, y + r);
+      ctx.quadraticCurveTo(d.x - r, y, d.x, y - r * 1.55);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.beginPath();
+      ctx.arc(d.x - r * 0.25, y + r * 0.1, r * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawFogQuestionMark(ctx: CanvasRenderingContext2D, alpha: number): void {
+    const bob = Math.sin(this.weatherElapsed * 4.5) * 6;
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.translate(532, 138 + bob);
+    ctx.rotate(Math.sin(this.weatherElapsed * 3.2) * 0.12);
+    ctx.font = "900 54px 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = "#ffffff";
+    ctx.strokeText("？", 0, 0);
+    ctx.fillStyle = "#64748b";
+    ctx.fillText("？", 0, 0);
+    ctx.restore();
+  }
+
+  private drawThunderSparks(ctx: CanvasRenderingContext2D, flash: number): void {
+    ctx.save();
+    ctx.globalAlpha = clamp(flash, 0, 1);
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 4.5;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    const bolts = [
+      { x: 242, y: 118, s: 1 },
+      { x: 518, y: 124, s: -1 },
+      { x: 378, y: 12, s: 1 },
+    ];
+    for (const b of bolts) {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.scale(b.s, 1);
+      ctx.beginPath();
+      ctx.moveTo(0, -24);
+      ctx.lineTo(-10, -2);
+      ctx.lineTo(4, -2);
+      ctx.lineTo(-8, 22);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private drawWeatherOverlay(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+
+    for (const p of this.weatherParticles) {
+      const progress = p.life / p.maxLife;
+      const alpha = progress < 0.15 ? progress / 0.15 : 1 - (progress - 0.15) / 0.85;
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+
+      if (p.kind === "snowClump") {
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = "#bae6fd";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === "breath") {
+        const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, p.size);
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.72)");
+        grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === "dropFall") {
+        ctx.fillStyle = "rgba(186, 230, 253, 0.9)";
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.95)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -p.size * 1.4);
+        ctx.quadraticCurveTo(p.size * 0.85, 0, 0, p.size);
+        ctx.quadraticCurveTo(-p.size * 0.85, 0, 0, -p.size * 1.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === "spark") {
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(-p.size * 0.5, -p.size * 0.4);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(-p.size * 0.2, p.size * 0.15);
+        ctx.lineTo(p.size * 0.5, p.size * 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
   }
 }
