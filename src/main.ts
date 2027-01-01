@@ -5,8 +5,10 @@ import {
   buildAmbientUserPrompt,
   callGeminiAmbientDirect,
   callGeminiDirect,
+  fetchNearbyCafesAndBakeries,
   fetchOpenMeteoDirect,
   generateInstantLocalReply,
+  getWbgtLevelLabel,
   type AmbientContext,
 } from "./directClient";
 import type {
@@ -21,6 +23,7 @@ import type {
   CompanionPose,
   CropMode,
   DayNightMode,
+  NearbySpot,
   ResolvedTempEffect,
   ResolvedThemeId,
   ResolvedWeatherEffect,
@@ -382,6 +385,9 @@ class LuminaApp {
   private weatherState: WeatherState = {
     effect: "off",
     temperatureC: null,
+    apparentTempC: null,
+    humidityPct: null,
+    wbgtC: null,
     weatherCode: null,
     isDay: new Date().getHours() >= 6 && new Date().getHours() < 18,
     label: "未取得",
@@ -391,6 +397,9 @@ class LuminaApp {
     sunsetLabel: "",
     updatedAt: 0,
   };
+  private nearbySpots: NearbySpot[] = [];
+  private nearbySpotsKey = "";
+  private nearbySpotsFetchedAt = 0;
   private interactionIds: Record<CharacterId, string | null> = {
     female: null,
     male: null,
@@ -612,6 +621,7 @@ class LuminaApp {
     }
 
     // Trigger initial AI real-time ambient comment if Gemini is configured
+    this.restoreNearbySpotsCache();
     this.restoreAiAmbientCache();
     void this.requestAiAmbientComment("ambient", false);
 
@@ -1167,23 +1177,105 @@ class LuminaApp {
     const weather = this.getActiveWeatherEffect();
     const temp = this.resolveTempEffect();
     const isDay = this.resolveIsDay();
-    const moon = getMoonPhaseLabel(getMoonPhase(new Date()));
     const hour = new Date().getHours();
+    const ws = this.weatherState;
 
     this.ambientCommentAuthorEl.textContent = `${meta.name}`;
+    const tempTag =
+      ws.apparentTempC !== null
+        ? ` 体感${ws.apparentTempC}°C`
+        : ws.temperatureC !== null
+          ? ` ${ws.temperatureC}°C`
+          : "";
+    const wbgtTag = ws.wbgtC !== null && ws.wbgtC >= 25 ? ` WBGT ${ws.wbgtC}` : "";
     const weatherLabel =
-      this.settings.weatherMode === "auto" && this.weatherState.updatedAt > 0
-        ? `${getWeatherIcon(weather)} ${this.weatherState.label}${this.weatherState.temperatureC !== null ? ` ${this.weatherState.temperatureC}°C` : ""}`
+      this.settings.weatherMode === "auto" && ws.updatedAt > 0
+        ? `${getWeatherIcon(weather)} ${ws.label}${tempTag}${wbgtTag}`
         : weather !== "off"
           ? `${getWeatherIcon(weather)} ${WEATHER_OPTIONS.find((w) => w.id === weather)?.label ?? ""}`
           : isDay
             ? "☀️ いまの空"
-            : `${moon.icon} ${moon.name}`;
+            : "🌙 夜の空";
     this.ambientCommentTagEl.textContent = weatherLabel;
 
-    // Pick a rich, natural comment matching the outdoor window atmosphere
+    // Pick a rich, natural comment matching outdoor weather, WBGT, apparent temp, and nearby spots (no moon phase comments)
     const candidates: string[] = [];
-    if (temp === "freezing") {
+
+    if (ws.wbgtC !== null && ws.wbgtC >= 28) {
+      const level = getWbgtLevelLabel(ws.wbgtC);
+      candidates.push(
+        charId === "male"
+          ? `WBGT（暑さ指数）が ${ws.wbgtC} で「${level}」だぞ！水分と塩分をしっかり補給しろよ💧`
+          : charId === "eye"
+            ? `暑さ指数（WBGT）が ${ws.wbgtC} の${level}レベルだよ…涼しい場所で休んでね💧`
+            : `暑さ指数（WBGT）が ${ws.wbgtC} で${level}みたい…！こまめに水分補給して無理しないでくださいね💧`
+      );
+    } else if (ws.wbgtC !== null && ws.wbgtC >= 25) {
+      candidates.push(
+        charId === "male"
+          ? `WBGTが ${ws.wbgtC}（警戒）まで上がってるな。こまめに休憩と水分をとれよ！`
+          : charId === "eye"
+            ? `WBGTが ${ws.wbgtC} だよ。冷たい飲み物をそばに置いておこうね💧`
+            : `WBGT（暑さ指数）が ${ws.wbgtC} で警戒レベルです☀️ 休憩しながら過ごしてくださいね。`
+      );
+    }
+
+    if (ws.apparentTempC !== null) {
+      if (ws.apparentTempC <= 3) {
+        candidates.push(
+          charId === "male"
+            ? `体感気温が ${ws.apparentTempC}℃ しかないぞ。マフラーと手袋を忘れるなよ🧣`
+            : charId === "eye"
+              ? `体感 ${ws.apparentTempC}℃ だって…すごく冷えるから暖かくしてね❄️`
+              : `体感気温が ${ws.apparentTempC}℃ くらいみたいです🧣 首元を暖かくしてお出かけくださいね。`
+        );
+      } else if (ws.apparentTempC >= 30) {
+        candidates.push(
+          charId === "male"
+            ? `体感気温 ${ws.apparentTempC}℃ は堪えるな…日陰を選んで歩けよ！`
+            : charId === "eye"
+              ? `体感 ${ws.apparentTempC}℃ だよ…むわっと暑いね☀️`
+              : `体感気温が ${ws.apparentTempC}℃ もありますね☀️ 涼しい飲み物でひと息つきましょう。`
+        );
+      } else if (
+        ws.temperatureC !== null &&
+        Math.abs(ws.apparentTempC - ws.temperatureC) >= 2
+      ) {
+        const diffFeel = ws.apparentTempC < ws.temperatureC ? "ひんやり" : "少しムシッと";
+        candidates.push(
+          charId === "male"
+            ? `気温は ${ws.temperatureC}℃ だけど体感は ${ws.apparentTempC}℃ だな。思ったより${diffFeel}するぞ。`
+            : charId === "eye"
+              ? `気温 ${ws.temperatureC}℃、体感 ${ws.apparentTempC}℃ だよ。${diffFeel}感じるかも。`
+              : `気温は ${ws.temperatureC}℃ ですが体感は ${ws.apparentTempC}℃ みたいです。少し${diffFeel}しそうですね♪`
+        );
+      }
+    }
+
+    // Ina loves talking about stylish nearby cafes and bakeries!
+    if (charId === "female" && hour >= 6 && hour < 21) {
+      if (this.nearbySpots.length > 0) {
+        const spot =
+          this.nearbySpots[Math.floor(Date.now() / (10 * 60 * 1000)) % this.nearbySpots.length];
+        if (spot.kind === "bakery") {
+          candidates.push(
+            `近くに「${spot.name}」っていうパン屋さんがあるみたいですよ🥐 焼きたての香り、気になりますね♪`
+          );
+        } else {
+          candidates.push(
+            `ちょっとひと息つくなら、近くの「${spot.name}」でのんびりカフェタイムも素敵ですね☕`
+          );
+        }
+      } else {
+        candidates.push(
+          hour < 11
+            ? "今日は近くのパン屋さんで焼きたてのクロワッサンとコーヒーなんて素敵ですね🥐☕"
+            : "少し歩いた先にお気に入りのオシャレなカフェ、見つかりそうな気分ですね☕✨"
+        );
+      }
+    }
+
+    if (temp === "freezing" && candidates.length === 0) {
       candidates.push(
         charId === "male"
           ? "窓に霜が降りるくらい冷え込んでるな。暖かくして過ごせよ。"
@@ -1191,7 +1283,7 @@ class LuminaApp {
             ? "氷点下だね…窓の隅に霜の結晶が浮かんでるよ❄️"
             : "窓の端に霜が降りる寒さですね❄️ どうか暖かくしてお過ごしください。"
       );
-    } else if (temp === "hot") {
+    } else if (temp === "hot" && candidates.length === 0) {
       candidates.push(
         charId === "male"
           ? "外は陽炎が出るほどの暑さだな。こまめに水分をとれよ！"
@@ -1232,16 +1324,6 @@ class LuminaApp {
           : charId === "eye"
             ? "まっしろな霧だね…なんだか不思議な世界みたい。"
             : "幻想的な霧の景色ですね🌫️ ゆっくり深呼吸したくなります。"
-      );
-    }
-
-    if (!isDay && (weather === "clear" || weather === "partly_cloudy" || weather === "off")) {
-      candidates.push(
-        charId === "male"
-          ? `今夜は${moon.name}がきれいだな。今日もお疲れさま。`
-          : charId === "eye"
-            ? `空に${moon.name}が出てるよ。静かな夜だね。`
-            : `今夜はきれいな${moon.name}が出ていますよ🌙 ゆっくり休んでくださいね。`
       );
     }
 
@@ -1295,6 +1377,47 @@ class LuminaApp {
     }
   }
 
+  private restoreNearbySpotsCache(): void {
+    try {
+      const raw = localStorage.getItem("lumina_nearby_spots_v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { key?: string; spots?: NearbySpot[]; ts?: number };
+      if (parsed.key && Array.isArray(parsed.spots) && typeof parsed.ts === "number") {
+        this.nearbySpotsKey = parsed.key;
+        this.nearbySpots = parsed.spots;
+        this.nearbySpotsFetchedAt = parsed.ts;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async refreshNearbySpots(lat: number, lon: number): Promise<void> {
+    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    if (
+      this.nearbySpotsKey === key &&
+      this.nearbySpots.length > 0 &&
+      Date.now() - this.nearbySpotsFetchedAt < 6 * 60 * 60 * 1000
+    ) {
+      return;
+    }
+    const spots = await fetchNearbyCafesAndBakeries(lat, lon);
+    if (spots.length > 0) {
+      this.nearbySpotsKey = key;
+      this.nearbySpots = spots;
+      this.nearbySpotsFetchedAt = Date.now();
+      try {
+        localStorage.setItem(
+          "lumina_nearby_spots_v1",
+          JSON.stringify({ key, spots, ts: this.nearbySpotsFetchedAt })
+        );
+      } catch {
+        // ignore
+      }
+      this.updateAmbientComment();
+    }
+  }
+
   private hasGeminiAvailable(): boolean {
     return (
       Boolean(this.settings.geminiApiKey.trim()) ||
@@ -1344,7 +1467,6 @@ class LuminaApp {
     const weather = this.getActiveWeatherEffect();
     const temp = this.resolveTempEffect();
     const isDay = this.resolveIsDay();
-    const moon = getMoonPhaseLabel(getMoonPhase(now));
     const weatherLabel =
       this.settings.weatherMode === "auto" && this.weatherState.updatedAt > 0
         ? this.weatherState.label
@@ -1353,6 +1475,7 @@ class LuminaApp {
       TEMP_OPTIONS.find((t) => t.id === temp)?.label ?? "快適";
 
     return {
+      character: this.settings.character,
       trigger,
       hour: now.getHours(),
       minute: now.getMinutes(),
@@ -1360,10 +1483,13 @@ class LuminaApp {
       weatherLabel,
       temperatureC:
         this.settings.weatherMode === "auto" ? this.weatherState.temperatureC : null,
+      apparentTempC:
+        this.settings.weatherMode === "auto" ? this.weatherState.apparentTempC : null,
+      wbgtC:
+        this.settings.weatherMode === "auto" ? this.weatherState.wbgtC : null,
       tempEffectLabel,
       isDay,
-      moonName: moon.name,
-      moonAge: moon.age,
+      nearbySpots: this.nearbySpots,
     };
   }
 
@@ -1527,6 +1653,9 @@ class LuminaApp {
         this.weatherState = {
           effect: (data.effect || "cloudy") as ResolvedWeatherEffect,
           temperatureC: typeof data.temperatureC === "number" ? data.temperatureC : null,
+          apparentTempC: typeof data.apparentTempC === "number" ? data.apparentTempC : null,
+          humidityPct: typeof data.humidityPct === "number" ? data.humidityPct : null,
+          wbgtC: typeof data.wbgtC === "number" ? data.wbgtC : null,
           weatherCode: typeof data.weatherCode === "number" ? data.weatherCode : null,
           isDay: data.isDay !== false,
           label: typeof data.label === "string" ? data.label : "取得済み",
@@ -1539,6 +1668,7 @@ class LuminaApp {
       }
       this.applyTheme();
       this.applyWeatherVisuals();
+      void this.refreshNearbySpots(lat, lon);
     } catch {
       // keep previous weather state on network failure
     } finally {
@@ -1680,11 +1810,22 @@ class LuminaApp {
     const activeWeather = this.getActiveWeatherEffect();
     const moonInfo = getMoonPhaseLabel(getMoonPhase(new Date()));
     const moonImgUrl = this.ambient?.getMoonPreviewDataUrl() ?? "";
+    const weatherExtraParts: string[] = [];
+    if (this.weatherState.temperatureC !== null) {
+      weatherExtraParts.push(`${this.weatherState.temperatureC}°C`);
+    }
+    if (this.weatherState.apparentTempC !== null) {
+      weatherExtraParts.push(`体感 ${this.weatherState.apparentTempC}°C`);
+    }
+    if (this.weatherState.wbgtC !== null && this.weatherState.wbgtC >= 21) {
+      weatherExtraParts.push(`WBGT ${this.weatherState.wbgtC}`);
+    }
+    const weatherExtra = weatherExtraParts.length > 0 ? ` (${weatherExtraParts.join(" / ")})` : "";
     const weatherStatusText = this.weatherFetching
       ? "現在地の天気を取得中..."
       : s.weatherMode === "auto"
         ? s.weatherLat !== null
-          ? `${getWeatherIcon(activeWeather)} ${this.weatherState.label}${this.weatherState.temperatureC !== null ? ` (${this.weatherState.temperatureC}°C)` : ""}`
+          ? `${getWeatherIcon(activeWeather)} ${this.weatherState.label}${weatherExtra}`
           : "現在地が未設定です（右のボタンで取得）"
         : `手動テスト中: ${WEATHER_OPTIONS.find((w) => w.id === s.weatherMode)?.label ?? ""}`;
 
@@ -1926,7 +2067,7 @@ class LuminaApp {
             <input type="checkbox" ${s.aiAmbientEnabled ? "checked" : ""} data-toggle="aiAmbientEnabled" />
           </label>
           <div class="hint-text" style="margin-top:-2px; margin-bottom:8px;">
-            APIキー設定時、朝は服装・傘アドバイス、夜はねぎらい＆月齢トークを30分おきに自動生成し、キャラをタップするとAIが反応します。
+            APIキー設定時、体感気温・WBGT（暑さ指数）やイナの周辺カフェ・パン屋トークなどを30分おきに自動生成し、キャラをタップするとAIが反応します。
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:8px;">
             <button type="button" class="small-btn" data-action="refresh-ai-ambient">✨ AIひとことを今すぐ更新</button>

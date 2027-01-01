@@ -50,9 +50,18 @@ export type ResolvedTempEffect = Exclude<TemperatureEffectMode, "auto">;
 
 export type TwilightPhase = "none" | "dawn" | "dusk";
 
+export interface NearbySpot {
+  name: string;
+  kind: "cafe" | "bakery";
+  distanceM: number;
+}
+
 export interface WeatherState {
   effect: ResolvedWeatherEffect;
   temperatureC: number | null;
+  apparentTempC: number | null;
+  humidityPct: number | null;
+  wbgtC: number | null;
   weatherCode: number | null;
   isDay: boolean;
   label: string;

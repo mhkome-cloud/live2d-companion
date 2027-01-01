@@ -377,6 +377,19 @@ function mapWmoCodeToEffect(code) {
   return { effect: "cloudy", label: "くもり" };
 }
 
+function computeWbgt(tempC, humidityPct, isDay, effect) {
+  if (typeof tempC !== "number" || typeof humidityPct !== "number") return null;
+  const rh = Math.max(5, Math.min(100, humidityPct));
+  const tw =
+    tempC * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) +
+    Math.atan(tempC + rh) -
+    Math.atan(rh - 1.676331) +
+    0.00391838 * Math.pow(rh, 1.5) * Math.atan(0.023101 * rh) -
+    4.686035;
+  const solarBoost = isDay && (effect === "clear" || effect === "partly_cloudy") ? 1.5 : 0;
+  return Math.round((0.7 * tw + 0.3 * tempC + solarBoost) * 10) / 10;
+}
+
 app.get("/api/weather", async (req, res) => {
   const lat = Number(req.query.lat);
   const lon = Number(req.query.lon);
@@ -385,15 +398,30 @@ app.get("/api/weather", async (req, res) => {
   }
 
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!response.ok) {
-      throw new Error(`Open-Meteo HTTP ${response.status}`);
+    const baseQuery = `latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto`;
+    let response = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}&models=jma_seamless`, {
+      signal: AbortSignal.timeout(8000),
+    });
+    let data = response.ok ? await response.json() : null;
+    if (!data?.current || typeof data.current.temperature_2m !== "number") {
+      response = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}`, {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) {
+        throw new Error(`Open-Meteo HTTP ${response.status}`);
+      }
+      data = await response.json();
     }
-    const data = await response.json();
     const current = data?.current || {};
     const code = typeof current.weather_code === "number" ? current.weather_code : 0;
     const mapped = mapWmoCodeToEffect(code);
+    const isDay = current.is_day !== 0;
+    const tempC = typeof current.temperature_2m === "number" ? Math.round(current.temperature_2m) : null;
+    const apparentTempC =
+      typeof current.apparent_temperature === "number" ? Math.round(current.apparent_temperature) : null;
+    const humidityPct =
+      typeof current.relative_humidity_2m === "number" ? Math.round(current.relative_humidity_2m) : null;
+    const wbgtC = computeWbgt(current.temperature_2m, current.relative_humidity_2m, isDay, mapped.effect);
     const sunriseIso = data?.daily?.sunrise?.[0] || "";
     const sunsetIso = data?.daily?.sunset?.[0] || "";
     const sunriseMs = typeof sunriseIso === "string" && sunriseIso ? Date.parse(sunriseIso) : null;
@@ -402,8 +430,11 @@ app.get("/api/weather", async (req, res) => {
       effect: mapped.effect,
       label: mapped.label,
       weatherCode: code,
-      temperatureC: typeof current.temperature_2m === "number" ? Math.round(current.temperature_2m) : null,
-      isDay: current.is_day !== 0,
+      temperatureC: tempC,
+      apparentTempC,
+      humidityPct,
+      wbgtC,
+      isDay,
       sunriseMs: Number.isFinite(sunriseMs) ? sunriseMs : null,
       sunsetMs: Number.isFinite(sunsetMs) ? sunsetMs : null,
       sunriseLabel: typeof sunriseIso === "string" && sunriseIso.includes("T") ? sunriseIso.split("T")[1].slice(0, 5) : "",

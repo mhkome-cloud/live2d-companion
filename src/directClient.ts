@@ -2,6 +2,7 @@ import type {
   CharacterId,
   CompanionExpression,
   CompanionPose,
+  NearbySpot,
   ResolvedWeatherEffect,
   WeatherState,
 } from "./types";
@@ -442,45 +443,69 @@ export async function callGeminiDirect(opts: {
 }
 
 export interface AmbientContext {
+  character: CharacterId;
   trigger: "ambient" | "tap" | "doubletap";
   hour: number;
   minute: number;
   weekday: string;
   weatherLabel: string;
   temperatureC: number | null;
+  apparentTempC: number | null;
+  wbgtC: number | null;
   tempEffectLabel: string;
   isDay: boolean;
-  moonName: string;
-  moonAge: number;
+  nearbySpots: NearbySpot[];
+}
+
+export function getWbgtLevelLabel(wbgt: number | null): string {
+  if (wbgt === null) return "";
+  if (wbgt >= 31) return "危険";
+  if (wbgt >= 28) return "厳重警戒";
+  if (wbgt >= 25) return "警戒";
+  if (wbgt >= 21) return "注意";
+  return "ほぼ安全";
 }
 
 export function buildAmbientUserPrompt(ctx: AmbientContext): string {
   const timeStr = `${String(ctx.hour).padStart(2, "0")}:${String(ctx.minute).padStart(2, "0")}（${ctx.weekday}曜）`;
-  const tempStr =
-    ctx.temperatureC !== null ? `${ctx.temperatureC}℃（体感: ${ctx.tempEffectLabel}）` : ctx.tempEffectLabel;
-  const skyStr = ctx.isDay ? "昼" : `夜（月齢${ctx.moonAge}・${ctx.moonName}）`;
+  const tempParts: string[] = [];
+  if (ctx.temperatureC !== null) tempParts.push(`気温${ctx.temperatureC}℃`);
+  if (ctx.apparentTempC !== null) tempParts.push(`体感${ctx.apparentTempC}℃`);
+  if (ctx.wbgtC !== null && ctx.wbgtC >= 21) {
+    tempParts.push(`WBGT(暑さ指数)${ctx.wbgtC}（${getWbgtLevelLabel(ctx.wbgtC)}）`);
+  }
+  const tempStr = tempParts.length > 0 ? tempParts.join("・") : ctx.tempEffectLabel;
+  const skyStr = ctx.isDay ? "昼" : "夜";
+
+  let spotInfo = "";
+  let spotHint = "";
+  if (ctx.character === "female" && ctx.nearbySpots.length > 0) {
+    const picked = ctx.nearbySpots.slice(0, 5);
+    const listText = picked
+      .map((s) => `${s.name}（${s.kind === "bakery" ? "パン屋" : "カフェ"}・約${s.distanceM}m）`)
+      .join("、");
+    spotInfo = `\n- 周辺の気になるカフェ・パン屋: ${listText}`;
+    spotHint =
+      "また、もし会話に自然に合うなら、周辺のオシャレなカフェやパン屋の名前を1軒だけ挙げて「寄ってみたくなる」ような楽しいひとことを混ぜても素敵です。";
+  }
 
   let directive = "";
   if (ctx.trigger === "tap" || ctx.trigger === "doubletap") {
     directive =
       ctx.trigger === "doubletap"
-        ? "ユーザーがロック画面のあなたを2回トントンとタップして構ってくれました！今の天気・気温・時間帯も少し交えて、嬉しそうに可愛くひとこと反応してください（1〜2文、55文字以内）。"
-        : "ユーザーがロック画面のあなたをそっとタップしました！今の時間帯や外の天気・気温に軽く触れつつ、親しみやすくひとこと反応してください（1〜2文、55文字以内）。";
+        ? `ユーザーがロック画面のあなたを2回トントンとタップして構ってくれました！今の天気・体感気温・時間帯を少し交えて、嬉しそうに可愛くひとこと反応してください（1〜2文、55文字以内）。${spotHint}`
+        : `ユーザーがロック画面のあなたをそっとタップしました！今の時間帯や外の天気・体感気温に軽く触れつつ、親しみやすくひとこと反応してください（1〜2文、55文字以内）。${spotHint}`;
   } else if (ctx.hour >= 5 && ctx.hour < 11) {
-    directive =
-      "朝の時間帯です。おはようの挨拶と一緒に、今の天気と気温に合った服装や傘のワンポイントアドバイスを優しく伝えてください（1〜2文、55文字以内）。";
+    directive = `朝の時間帯です。おはようの挨拶と一緒に、今の天気と体感気温（暑ければWBGTも）に合った服装や傘のアドバイスを優しく伝えてください（1〜2文、55文字以内）。${spotHint}`;
   } else if (ctx.hour >= 21 || ctx.hour < 5) {
-    directive =
-      "夜の時間帯です。今日一日のねぎらいと一緒に、今夜の月齢や外の天気・冷え込みについて穏やかにひとこと話しかけてください（1〜2文、55文字以内）。";
+    directive = `夜の時間帯です。今日一日のねぎらいと一緒に、夜の冷え込みや体感気温・外の天気について穏やかにひとこと話しかけてください（月齢の話は不要、1〜2文、55文字以内）。`;
   } else if (ctx.hour >= 17 && ctx.hour < 21) {
-    directive =
-      "夕方〜帰宅の時間帯です。お疲れさまの気持ちと一緒に、外の天気や気温を気遣うひとことを伝えてください（1〜2文、55文字以内）。";
+    directive = `夕方〜帰宅の時間帯です。お疲れさまの気持ちと一緒に、外の天気や体感気温を気遣うひとことを伝えてください（1〜2文、55文字以内）。${spotHint}`;
   } else {
-    directive =
-      "昼間の時間帯です。スマホという魔法の窓から外を見ている感覚で、今の天気や気温に寄り添う自然なひとことを話しかけてください（1〜2文、55文字以内）。";
+    directive = `昼間の時間帯です。スマホという魔法の窓から外を見ている感覚で、今の天気・体感気温・WBGTに寄り添う自然なひとことを話しかけてください（1〜2文、55文字以内）。${spotHint}`;
   }
 
-  return `現在の状況:\n- 時刻: ${timeStr}\n- 天気: ${ctx.weatherLabel}\n- 気温: ${tempStr}\n- 空の様子: ${skyStr}\n\n指示: ${directive}`;
+  return `現在の状況:\n- 時刻: ${timeStr}\n- 天気: ${ctx.weatherLabel}\n- 気温・体感: ${tempStr}\n- 時間帯: ${skyStr}${spotInfo}\n\n指示: ${directive}`;
 }
 
 export async function callGeminiAmbientDirect(opts: {
@@ -545,32 +570,125 @@ function parseLocalIsoToMs(iso?: string): { ms: number | null; label: string } {
   return { ms: Number.isFinite(ms) ? ms : null, label: timePart };
 }
 
+function computeWbgt(
+  tempC: number | undefined,
+  humidityPct: number | undefined,
+  isDay: boolean,
+  effect: ResolvedWeatherEffect
+): number | null {
+  if (typeof tempC !== "number" || typeof humidityPct !== "number") return null;
+  const rh = Math.max(5, Math.min(100, humidityPct));
+  const tw =
+    tempC * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) +
+    Math.atan(tempC + rh) -
+    Math.atan(rh - 1.676331) +
+    0.00391838 * Math.pow(rh, 1.5) * Math.atan(0.023101 * rh) -
+    4.686035;
+  const solarBoost = isDay && (effect === "clear" || effect === "partly_cloudy") ? 1.5 : 0;
+  return Math.round((0.7 * tw + 0.3 * tempC + solarBoost) * 10) / 10;
+}
+
 /**
- * Fetches current weather and today's sunrise/sunset directly from Open-Meteo in Android APK mode.
+ * Fetches current weather using Japan Meteorological Agency (JMA) model (jma_seamless)
+ * with apparent temperature, relative humidity, WBGT, and today's sunrise/sunset.
  */
 export async function fetchOpenMeteoDirect(lat: number, lon: number): Promise<WeatherState> {
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
-  const data = (await res.json()) as {
-    current?: { temperature_2m?: number; weather_code?: number; is_day?: number };
+  const baseQuery = `latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto`;
+  type OpenMeteoResp = {
+    current?: {
+      temperature_2m?: number;
+      apparent_temperature?: number;
+      relative_humidity_2m?: number;
+      weather_code?: number;
+      is_day?: number;
+    };
     daily?: { sunrise?: string[]; sunset?: string[] };
   };
+  let data: OpenMeteoResp | null = null;
+  try {
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}&models=jma_seamless`);
+    if (res.ok) data = (await res.json()) as OpenMeteoResp;
+  } catch {
+    // fall through to global model
+  }
+  if (!data?.current || typeof data.current.temperature_2m !== "number") {
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}`);
+    if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
+    data = (await res.json()) as OpenMeteoResp;
+  }
+
   const current = data.current || {};
   const code = typeof current.weather_code === "number" ? current.weather_code : 0;
   const mapped = mapWmoCodeToEffect(code);
+  const isDay = current.is_day !== 0;
   const sr = parseLocalIsoToMs(data.daily?.sunrise?.[0]);
   const ss = parseLocalIsoToMs(data.daily?.sunset?.[0]);
+
   return {
     effect: mapped.effect,
     label: mapped.label,
     weatherCode: code,
     temperatureC: typeof current.temperature_2m === "number" ? Math.round(current.temperature_2m) : null,
-    isDay: current.is_day !== 0,
+    apparentTempC:
+      typeof current.apparent_temperature === "number" ? Math.round(current.apparent_temperature) : null,
+    humidityPct:
+      typeof current.relative_humidity_2m === "number" ? Math.round(current.relative_humidity_2m) : null,
+    wbgtC: computeWbgt(current.temperature_2m, current.relative_humidity_2m, isDay, mapped.effect),
+    isDay,
     sunriseMs: sr.ms,
     sunsetMs: ss.ms,
     sunriseLabel: sr.label,
     sunsetLabel: ss.label,
     updatedAt: Date.now(),
   };
+}
+
+function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+/**
+ * Fetches real nearby cafes and bakeries around the user's location via OpenStreetMap Overpass API (free, no key).
+ */
+export async function fetchNearbyCafesAndBakeries(lat: number, lon: number): Promise<NearbySpot[]> {
+  const query = `[out:json][timeout:8];(node["amenity"="cafe"]["name"](around:1500,${lat.toFixed(4)},${lon.toFixed(4)});node["shop"="bakery"]["name"](around:1500,${lat.toFixed(4)},${lon.toFixed(4)}););out body 25;`;
+  const endpoints = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+  ];
+
+  for (const ep of endpoints) {
+    try {
+      const res = await fetch(`${ep}?data=${encodeURIComponent(query)}`);
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        elements?: Array<{ lat?: number; lon?: number; tags?: { name?: string; shop?: string; amenity?: string } }>;
+      };
+      const seen = new Set<string>();
+      const spots: NearbySpot[] = [];
+      for (const el of json.elements ?? []) {
+        const name = el.tags?.name?.trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        const kind: "cafe" | "bakery" = el.tags?.shop === "bakery" ? "bakery" : "cafe";
+        const dist =
+          typeof el.lat === "number" && typeof el.lon === "number"
+            ? haversineMeters(lat, lon, el.lat, el.lon)
+            : 500;
+        spots.push({ name, kind, distanceM: dist });
+      }
+      spots.sort((a, b) => a.distanceM - b.distanceM);
+      return spots.slice(0, 12);
+    } catch {
+      // try next mirror
+    }
+  }
+  return [];
 }
