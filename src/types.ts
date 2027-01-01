@@ -97,6 +97,7 @@ export interface AppSettings {
   weatherMode: WeatherEffectMode;
   tempMode: TemperatureEffectMode;
   rainChromaticEnabled: boolean;
+  tiltSensorEnabled: boolean;
   weatherLat: number | null;
   weatherLon: number | null;
   weatherPlaceLabel: string;

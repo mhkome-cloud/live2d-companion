@@ -5,6 +5,10 @@ import android.app.Presentation
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Handler
@@ -27,7 +31,7 @@ class LuminaWallpaperService : WallpaperService() {
 
     override fun onCreateEngine(): Engine = LuminaEngine()
 
-    inner class LuminaEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener {
+    inner class LuminaEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener, SensorEventListener {
         private val mainHandler = Handler(Looper.getMainLooper())
         private var virtualDisplay: VirtualDisplay? = null
         private var presentation: Presentation? = null
@@ -36,6 +40,14 @@ class LuminaWallpaperService : WallpaperService() {
         private var surfaceHeight = 0
         private var pageLoaded = false
         private var isVisible = false
+
+        private var sensorManager: SensorManager? = null
+        private var gravitySensor: Sensor? = null
+        private var tiltSensorEnabled = false
+        private var sensorRegistered = false
+        private var filteredGx = 0f
+        private var filteredGy = 1f
+        private var lastTiltForwardTime = 0L
 
         private var downX = 0f
         private var downY = 0f
@@ -52,6 +64,10 @@ class LuminaWallpaperService : WallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
             setTouchEventsEnabled(true)
+            sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            gravitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            refreshTiltPreference()
             WallpaperPrefs.prefs(applicationContext).registerOnSharedPreferenceChangeListener(this)
         }
 
@@ -74,6 +90,8 @@ class LuminaWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             isVisible = visible
+            refreshTiltPreference()
+            updateTiltSensorRegistration()
             mainHandler.post {
                 val wv = webView ?: return@post
                 if (visible) {
@@ -86,6 +104,56 @@ class LuminaWallpaperService : WallpaperService() {
                 } else {
                     wv.onPause()
                 }
+            }
+        }
+
+        override fun onSensorChanged(event: SensorEvent) {
+            if (!isVisible || !tiltSensorEnabled || !pageLoaded) return
+            // Android sensor axes in portrait: +X right, +Y up; gravity vector in screen coords (+X right, +Y down)
+            val rawGx = (-event.values[0] / SensorManager.GRAVITY_EARTH).coerceIn(-1.25f, 1.25f)
+            val rawGy = (event.values[1] / SensorManager.GRAVITY_EARTH).coerceIn(-1.25f, 1.25f)
+            filteredGx += (rawGx - filteredGx) * 0.22f
+            filteredGy += (rawGy - filteredGy) * 0.22f
+
+            val now = System.currentTimeMillis()
+            if (now - lastTiltForwardTime < 33L) return
+            lastTiltForwardTime = now
+
+            val gx = filteredGx
+            val gy = filteredGy
+            mainHandler.post {
+                val wv = webView ?: return@post
+                if (!pageLoaded || !isVisible) return@post
+                wv.evaluateJavascript(
+                    "window.__luminaTilt && window.__luminaTilt($gx, $gy);",
+                    null
+                )
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+            // no-op
+        }
+
+        private fun refreshTiltPreference() {
+            val json = WallpaperPrefs.getSettingsJson(applicationContext)
+            tiltSensorEnabled = try {
+                if (json.isBlank()) false else JSONObject(json).optBoolean("tiltSensorEnabled", false)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        private fun updateTiltSensorRegistration() {
+            val sm = sensorManager ?: return
+            val sensor = gravitySensor ?: return
+            val shouldRegister = isVisible && tiltSensorEnabled
+            if (shouldRegister && !sensorRegistered) {
+                sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+                sensorRegistered = true
+            } else if (!shouldRegister && sensorRegistered) {
+                sm.unregisterListener(this)
+                sensorRegistered = false
             }
         }
 
@@ -127,16 +195,22 @@ class LuminaWallpaperService : WallpaperService() {
 
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
             if (key == WallpaperPrefs.KEY_SETTINGS_JSON) {
+                refreshTiltPreference()
+                updateTiltSensorRegistration()
                 mainHandler.post { applySavedSettingsToWebView() }
             }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
+            isVisible = false
+            updateTiltSensorRegistration()
             mainHandler.post { teardownVirtualDisplay() }
         }
 
         override fun onDestroy() {
+            isVisible = false
+            updateTiltSensorRegistration()
             WallpaperPrefs.prefs(applicationContext)
                 .unregisterOnSharedPreferenceChangeListener(this)
             mainHandler.post { teardownVirtualDisplay() }

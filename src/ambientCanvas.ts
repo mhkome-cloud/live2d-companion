@@ -56,6 +56,8 @@ interface GlassDrop {
   topFullness: number;
   bottomBulge: number;
   lobeWidth: number;
+  /** Current orientation angle (radians, 0 = straight down) */
+  angle: number;
   trail: Array<{ x: number; y: number; r: number }>;
 }
 
@@ -398,6 +400,13 @@ export class AmbientCanvas {
   private weather: ResolvedWeatherEffect = "off";
   private tempEffect: ResolvedTempEffect = "off";
   private rainChromaticEnabled = true;
+  private tiltSensorEnabled = false;
+  private targetGravityX = 0;
+  private targetGravityY = 1;
+  private gravityX = 0;
+  private gravityY = 1;
+  private lastGravDirX = 0;
+  private lastGravDirY = 1;
   private isDay = true;
   private enabled = true;
 
@@ -575,6 +584,28 @@ export class AmbientCanvas {
     this.rainChromaticEnabled = enabled;
   }
 
+  public setTiltSensorEnabled(enabled: boolean): void {
+    this.tiltSensorEnabled = enabled;
+    if (!enabled) {
+      this.targetGravityX = 0;
+      this.targetGravityY = 1;
+    }
+  }
+
+  /** Updates screen-space gravity vector (gx: +right, gy: +down; upright = 0, 1; flat = 0, 0) */
+  public setTiltGravity(gx: number, gy: number): void {
+    if (!this.tiltSensorEnabled) return;
+    if (!Number.isFinite(gx) || !Number.isFinite(gy)) return;
+    const mag = Math.hypot(gx, gy);
+    if (mag > 1.25) {
+      this.targetGravityX = (gx / mag) * 1.25;
+      this.targetGravityY = (gy / mag) * 1.25;
+    } else {
+      this.targetGravityX = gx;
+      this.targetGravityY = gy;
+    }
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled && this.weather === "off" && this.tempEffect === "off" && this.isDay) {
@@ -699,16 +730,33 @@ export class AmbientCanvas {
   }
 
   private createGlassDrop(
-    randomY = true,
+    randomPos = true,
     intensity: "light" | "normal" | "heavy" = "normal",
     fadeIn = false
   ): GlassDrop {
     const bigChance = intensity === "heavy" ? 0.4 : intensity === "light" ? 0.14 : 0.28;
     const isBig = Math.random() < bigChance;
     const targetAlpha = isBig ? 0.78 + Math.random() * 0.18 : 0.5 + Math.random() * 0.28;
+    const gravAngle = Math.atan2(this.lastGravDirY, this.lastGravDirX) - Math.PI / 2;
+
+    let x = Math.random() * this.width;
+    let y = Math.random() * this.height;
+    if (!randomPos) {
+      const gx = this.lastGravDirX;
+      const gy = this.lastGravDirY;
+      // Pick an upstream edge proportional to gravity components so drops flow in naturally when tilted
+      if (Math.random() < Math.abs(gx) / (Math.abs(gx) + Math.abs(gy) + 0.001)) {
+        x = gx >= 0 ? -12 - Math.random() * 32 : this.width + 12 + Math.random() * 32;
+        y = Math.random() * this.height;
+      } else {
+        x = Math.random() * this.width;
+        y = gy >= 0 ? -12 - Math.random() * 36 : this.height + 12 + Math.random() * 36;
+      }
+    }
+
     return {
-      x: Math.random() * this.width,
-      y: randomY ? Math.random() * this.height : -12 - Math.random() * 40,
+      x,
+      y,
       r: isBig
         ? intensity === "light"
           ? 3.4 + Math.random() * 2.4
@@ -732,6 +780,7 @@ export class AmbientCanvas {
       topFullness: 0.78 + Math.random() * 0.28,
       bottomBulge: 0.88 + Math.random() * 0.24,
       lobeWidth: 0.92 + Math.random() * 0.2,
+      angle: gravAngle,
       trail: [],
     };
   }
@@ -1184,33 +1233,37 @@ export class AmbientCanvas {
   }
 
   /**
-   * Continuous smooth organic raindrop path interpolated by d.slideMorph (0 = resting -> 1 = sliding).
-   * Each drop has unique organic asymmetry, and sliding pulls mass into a tighter, fuller lower curve.
+   * Continuous smooth organic raindrop path in local coordinates (origin = drop center, +Y = gravity).
+   * Interpolates smoothly between resting/flat spherical bead (gravityDroop -> 0) and drooping/sliding drop.
    */
   private traceOrganicDropPath(
     ctx: CanvasRenderingContext2D,
     d: GlassDrop,
     rx: number,
     ry: number,
+    gravityDroop = 1,
     offsetX = 0,
     offsetY = 0
   ): void {
-    const x = d.x + offsetX;
-    const y = d.y + offsetY;
+    const x = offsetX;
+    const y = offsetY;
     const m = d.slideMorph; // 0..1 smooth easing
+    const g = Math.max(0, Math.min(1, gravityDroop));
 
-    const topH = ry * (0.96 * d.topFullness + m * 0.24);
-    const botH = ry * (1.06 * d.bottomBulge + m * 0.18);
+    const topFull = 1 - g + g * d.topFullness;
+    const botFull = 1 - g + g * d.bottomBulge;
+    const topH = ry * (0.96 * topFull + m * 0.24);
+    const botH = ry * ((0.96 + 0.1 * g) * botFull + m * 0.18);
     const sideW = rx * d.lobeWidth;
-    const upperCtrlX = sideW * (0.86 * d.topFullness - m * 0.24);
+    const upperCtrlX = sideW * ((0.64 + 0.22 * g) * topFull - m * 0.24);
     // Smooth obtuse transition from sides into a gently drooping, hanging bottom belly
-    const widestY = botH * (0.08 + m * 0.16);
-    const sideAnchorY = botH * (0.52 + m * 0.06);
-    const botCtrlX = sideW * (0.46 - m * 0.08);
-    const botCtrlY = botH * (1.12 + m * 0.12);
+    const widestY = botH * (0.08 * g + m * 0.16);
+    const sideAnchorY = botH * (0.44 + 0.08 * g + m * 0.06);
+    const botCtrlX = sideW * (0.52 - 0.06 * g - m * 0.08);
+    const botCtrlY = botH * (1.02 + 0.1 * g + m * 0.12);
 
-    // Keep upper tip anchored squarely on the vertical trail as the drop slides (zero wobble off-track)
-    const asym = d.skewX * rx * (1 - m);
+    // Keep upper tip anchored squarely on the wet trail as the drop slides (zero wobble off-track)
+    const asym = d.skewX * rx * (1 - m) * (0.4 + 0.6 * g);
     const rightScale = 1 + d.skewX * 0.32 * (1 - m * 0.5);
     const leftScale = 1 - d.skewX * 0.32 * (1 - m * 0.5);
 
@@ -1252,6 +1305,23 @@ export class AmbientCanvas {
         ? "light"
         : "normal";
 
+    // Smoothly filter target gravity vector so tilt changes feel fluid and natural
+    const gravSmooth = Math.min(1, dt * 8.5);
+    this.gravityX += (this.targetGravityX - this.gravityX) * gravSmooth;
+    this.gravityY += (this.targetGravityY - this.gravityY) * gravSmooth;
+
+    const gMag = Math.hypot(this.gravityX, this.gravityY);
+    if (gMag > 0.08) {
+      this.lastGravDirX = this.gravityX / gMag;
+      this.lastGravDirY = this.gravityY / gMag;
+    }
+    const dirX = this.lastGravDirX;
+    const dirY = this.lastGravDirY;
+    const gravAngle = Math.atan2(dirY, dirX) - Math.PI / 2;
+    // In-plane pull factor: 0 when lying flat, ~1 when held upright
+    const gPull = Math.min(1.25, Math.max(0, (gMag - 0.14) / 0.86));
+    const gravityDroop = Math.min(1, gMag * 1.12);
+
     // 1. Fine outer-glass condensation micro-beads
     for (const m of this.microMist) {
       ctx.fillStyle = this.isDay
@@ -1268,35 +1338,68 @@ export class AmbientCanvas {
         ? avatarCanvas.getBoundingClientRect()
         : null;
 
-    // 2a. Physics update for all glass raindrops (mass-proportional gravity & smooth morph)
+    // 2a. Physics update for all glass raindrops (2D tilt gravity, mass-proportional flow & smooth morph)
     for (const d of this.glassDrops) {
       if (d.alpha < d.targetAlpha) {
         d.alpha = Math.min(d.targetAlpha, d.alpha + dt * 1.4);
       }
 
-      d.slideTimer -= dt;
-      if (d.slideTimer <= 0 && !d.isSliding && d.r >= 4.0) {
+      // Smoothly orient drop toward current gravity direction (shortest angular path)
+      let angDiff = gravAngle - d.angle;
+      while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+      while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+      const rotSpeed = d.isSliding ? 7.5 : 3.2;
+      d.angle += angDiff * Math.min(1, dt * rotSpeed * Math.max(0.25, gravityDroop));
+
+      if (gPull > 0.08) {
+        d.slideTimer -= dt * (0.4 + 0.6 * gPull);
+      }
+      if (d.slideTimer <= 0 && !d.isSliding && d.r >= 4.0 && gPull > 0.12) {
         d.isSliding = true;
-        d.vy = (isHeavy ? 12 : 8) + Math.random() * 10;
+        d.vy = ((isHeavy ? 12 : 8) + Math.random() * 10) * Math.max(0.4, gPull);
       }
 
-      const targetMorph = d.isSliding ? Math.min(1, d.vy / 85) : 0;
+      const targetMorph = d.isSliding ? Math.min(1, (d.vy / 85) * Math.max(0.2, gravityDroop)) : 0;
       d.slideMorph += (targetMorph - d.slideMorph) * Math.min(1, dt * 3.0);
 
       if (d.isSliding) {
-        const slipPulse = 0.74 + 0.4 * (0.5 + 0.5 * Math.sin(t * 3.6 + d.wobblePhase));
-        // Heavier/merged drops accelerate faster and reach higher terminal speed!
-        const massFactor = Math.max(0, d.r - 4.0);
-        const maxVy = (isHeavy ? 125 : 86) + massFactor * 18;
-        const accel = (isHeavy ? 24 : 15) + massFactor * 5.2;
-        d.vy = Math.min(maxVy, d.vy + accel * dt);
-        d.y += d.vy * slipPulse * dt;
+        if (gPull <= 0.05) {
+          // Device is nearly flat: surface tension brakes the drop gently to a stop
+          d.vy = Math.max(0, d.vy - 95 * dt);
+          if (d.vy < 1.5) {
+            d.vy = 0;
+            d.isSliding = false;
+            d.slideTimer = 1.2 + Math.random() * 3.5;
+          }
+        } else {
+          const slipPulse = 0.74 + 0.4 * (0.5 + 0.5 * Math.sin(t * 3.6 + d.wobblePhase));
+          // Heavier/merged drops accelerate faster and reach higher terminal speed!
+          const massFactor = Math.max(0, d.r - 4.0);
+          const maxVy = ((isHeavy ? 125 : 86) + massFactor * 18) * gPull;
+          const accel = ((isHeavy ? 24 : 15) + massFactor * 5.2) * gPull;
+          if (d.vy < maxVy) {
+            d.vy = Math.min(maxVy, d.vy + accel * dt);
+          } else {
+            d.vy = Math.max(maxVy, d.vy - 60 * dt);
+          }
+          d.x += dirX * d.vy * slipPulse * dt;
+          d.y += dirY * d.vy * slipPulse * dt;
 
-        if (d.slideMorph > 0.35 && Math.random() < dt * 10 && d.trail.length < 14) {
-          d.trail.push({ x: d.x, y: d.y - d.r * 1.05, r: 0.8 + Math.random() * 1.15 });
+          if (d.slideMorph > 0.35 && Math.random() < dt * 10 && d.trail.length < 16) {
+            d.trail.push({
+              x: d.x - dirX * d.r * 1.05,
+              y: d.y - dirY * d.r * 1.05,
+              r: 0.8 + Math.random() * 1.15,
+            });
+          }
         }
 
-        if (d.y > this.height + 28) {
+        if (
+          d.x < -36 ||
+          d.x > this.width + 36 ||
+          d.y < -36 ||
+          d.y > this.height + 36
+        ) {
           Object.assign(d, this.createGlassDrop(false, intensity, true));
         }
       }
@@ -1306,10 +1409,10 @@ export class AmbientCanvas {
     const drops = this.glassDrops;
     for (let i = 0; i < drops.length; i++) {
       const a = drops[i];
-      if (a.alpha < 0.2 || a.y < 0 || a.y > this.height) continue;
+      if (a.alpha < 0.2 || a.x < 0 || a.x > this.width || a.y < 0 || a.y > this.height) continue;
       for (let j = i + 1; j < drops.length; j++) {
         const b = drops[j];
-        if (b.alpha < 0.2 || b.y < 0 || b.y > this.height) continue;
+        if (b.alpha < 0.2 || b.x < 0 || b.x > this.width || b.y < 0 || b.y > this.height) continue;
         // At least one drop should be moving or newly overlapping
         if (!a.isSliding && !b.isSliding) continue;
 
@@ -1332,9 +1435,11 @@ export class AmbientCanvas {
           keeper.targetAlpha = Math.min(0.96, Math.max(keeper.targetAlpha, victim.targetAlpha) + 0.05);
           keeper.alpha = Math.max(keeper.alpha, keeper.targetAlpha);
 
-          // Combined mass breaks surface tension and surges downward faster!
-          keeper.isSliding = true;
-          keeper.vy = Math.max(keeper.vy, victim.vy) + 18 + victim.r * 4.2;
+          // Combined mass breaks surface tension and surges faster along gravity!
+          if (gPull > 0.08) {
+            keeper.isSliding = true;
+            keeper.vy = Math.max(keeper.vy, victim.vy) + (18 + victim.r * 4.2) * Math.max(0.4, gPull);
+          }
 
           // Respawn absorbed drop cleanly as a fresh landing drop elsewhere on the window
           Object.assign(victim, this.createGlassDrop(true, intensity, true));
@@ -1344,7 +1449,7 @@ export class AmbientCanvas {
 
     // 2c. Render outer-glass raindrops with convex-lens refraction & optional chromatic rim
     for (const d of this.glassDrops) {
-      if (d.y > this.height + 24 || d.y < -28) continue;
+      if (d.x < -30 || d.x > this.width + 30 || d.y > this.height + 28 || d.y < -30) continue;
 
       for (const tb of d.trail) {
         ctx.fillStyle = `rgba(190, 214, 240, ${(d.alpha * 0.28).toFixed(3)})`;
@@ -1354,17 +1459,23 @@ export class AmbientCanvas {
       }
 
       const rx = d.r;
-      const ry = d.r * d.aspect;
+      const effectiveAspect = 1 + (d.aspect - 1) * gravityDroop;
+      const ry = d.r * effectiveAspect;
       const boundH = ry * (1.06 + d.slideMorph * 0.28);
+      const lensSpan = Math.max(rx, boundH) * 1.12;
+
+      ctx.save();
+      ctx.translate(d.x, d.y);
+      ctx.rotate(d.angle);
 
       // A. Very subtle soft contact shadow so the clear water bead lifts gently off the glass
       ctx.fillStyle = `rgba(15, 23, 42, ${(d.alpha * 0.11).toFixed(3)})`;
-      this.traceOrganicDropPath(ctx, d, rx * 1.03, ry * 1.03, rx * 0.09, ry * 0.14);
+      this.traceOrganicDropPath(ctx, d, rx * 1.03, ry * 1.03, gravityDroop, rx * 0.09, ry * 0.14);
       ctx.fill();
 
       // B. Clipped crystal-clear convex-lens droplet interior
       ctx.save();
-      this.traceOrganicDropPath(ctx, d, rx, ry);
+      this.traceOrganicDropPath(ctx, d, rx, ry, gravityDroop);
       ctx.clip();
 
       // B1. True convex-lens refraction of the ACTUAL background (theme gradient / custom photo)
@@ -1372,13 +1483,13 @@ export class AmbientCanvas {
         const bgZoom = 1.42;
         const tScaleX = this.themeBgCanvas.width / this.width;
         const tScaleY = this.themeBgCanvas.height / this.height;
-        const tSw = (rx * 2 * tScaleX) / bgZoom;
-        const tSh = (boundH * 2 * tScaleY) / bgZoom;
+        const tSw = (lensSpan * 2 * tScaleX) / bgZoom;
+        const tSh = (lensSpan * 2 * tScaleY) / bgZoom;
         const tSx = Math.max(0, Math.min(this.themeBgCanvas.width - tSw, d.x * tScaleX - tSw / 2));
         const tSy = Math.max(0, Math.min(this.themeBgCanvas.height - tSh, d.y * tScaleY - tSh / 2));
 
         ctx.save();
-        ctx.translate(d.x, d.y);
+        ctx.rotate(-d.angle);
         ctx.scale(1, -1);
         ctx.globalAlpha = 0.92;
         try {
@@ -1388,10 +1499,10 @@ export class AmbientCanvas {
             tSy,
             Math.max(1, tSw),
             Math.max(1, tSh),
-            -rx * 1.06,
-            -boundH,
-            rx * 2.12,
-            boundH * 2
+            -lensSpan,
+            -lensSpan,
+            lensSpan * 2,
+            lensSpan * 2
           );
         } catch {
           // ignore edge clamp
@@ -1400,8 +1511,8 @@ export class AmbientCanvas {
         // B1b. Also refract live sky elements (clouds, moon, stars, particles) from bgCanvas!
         const bScaleX = this.bgCanvas.width / this.width;
         const bScaleY = this.bgCanvas.height / this.height;
-        const bSw = (rx * 2 * bScaleX) / bgZoom;
-        const bSh = (boundH * 2 * bScaleY) / bgZoom;
+        const bSw = (lensSpan * 2 * bScaleX) / bgZoom;
+        const bSh = (lensSpan * 2 * bScaleY) / bgZoom;
         const bSx = Math.max(0, Math.min(this.bgCanvas.width - bSw, d.x * bScaleX - bSw / 2));
         const bSy = Math.max(0, Math.min(this.bgCanvas.height - bSh, d.y * bScaleY - bSh / 2));
         try {
@@ -1411,10 +1522,10 @@ export class AmbientCanvas {
             bSy,
             Math.max(1, bSw),
             Math.max(1, bSh),
-            -rx * 1.06,
-            -boundH,
-            rx * 2.12,
-            boundH * 2
+            -lensSpan,
+            -lensSpan,
+            lensSpan * 2,
+            lensSpan * 2
           );
         } catch {
           // ignore edge clamp
@@ -1450,21 +1561,21 @@ export class AmbientCanvas {
         avatarRect.width > 0 &&
         avatarRect.height > 0 &&
         d.r >= 3.0 &&
-        d.x + rx > avatarRect.left &&
-        d.x - rx < avatarRect.right &&
-        d.y + boundH > avatarRect.top &&
-        d.y - boundH < avatarRect.bottom
+        d.x + lensSpan > avatarRect.left &&
+        d.x - lensSpan < avatarRect.right &&
+        d.y + lensSpan > avatarRect.top &&
+        d.y - lensSpan < avatarRect.bottom
       ) {
         const zoom = 1.52;
         const scaleX = avatarCanvas.width / avatarRect.width;
         const scaleY = avatarCanvas.height / avatarRect.height;
-        const sampleW = (rx * 2 * scaleX) / zoom;
-        const sampleH = (boundH * 2 * scaleY) / zoom;
+        const sampleW = (lensSpan * 2 * scaleX) / zoom;
+        const sampleH = (lensSpan * 2 * scaleY) / zoom;
         const sx = (d.x - avatarRect.left) * scaleX - sampleW / 2;
         const sy = (d.y - avatarRect.top) * scaleY - sampleH / 2;
 
         ctx.save();
-        ctx.translate(d.x, d.y);
+        ctx.rotate(-d.angle);
         ctx.scale(1, -1);
         ctx.globalAlpha = 0.85;
         try {
@@ -1474,10 +1585,10 @@ export class AmbientCanvas {
             sy,
             sampleW,
             sampleH,
-            -rx * 1.06,
-            -boundH,
-            rx * 2.12,
-            boundH * 2
+            -lensSpan,
+            -lensSpan,
+            lensSpan * 2,
+            lensSpan * 2
           );
         } catch {
           // ignore edge clamp
@@ -1485,13 +1596,13 @@ export class AmbientCanvas {
         ctx.restore();
       }
 
-      // B3. Delicate bright caustic glow along the lower inner arc (focused light through clear water)
+      // B3. Delicate bright caustic glow along the lower gravity-side inner arc
       const caustic = ctx.createRadialGradient(
-        d.x,
-        d.y + ry * 0.62,
+        0,
+        ry * 0.62,
         rx * 0.08,
-        d.x,
-        d.y + ry * 0.56,
+        0,
+        ry * 0.56,
         rx * 0.92
       );
       caustic.addColorStop(
@@ -1502,14 +1613,14 @@ export class AmbientCanvas {
       );
       caustic.addColorStop(1, "rgba(255, 255, 255, 0)");
       ctx.fillStyle = caustic;
-      ctx.fillRect(d.x - rx * 1.3, d.y - boundH, rx * 2.6, boundH * 2);
+      ctx.fillRect(-rx * 1.3, -boundH, rx * 2.6, boundH * 2);
 
       // B4. Feather-light upper meniscus hairline (no dark muddy blotch!)
-      const topMeniscus = ctx.createLinearGradient(d.x, d.y - boundH, d.x, d.y - boundH * 0.45);
+      const topMeniscus = ctx.createLinearGradient(0, -boundH, 0, -boundH * 0.45);
       topMeniscus.addColorStop(0, `rgba(15, 23, 42, ${(d.alpha * 0.14).toFixed(3)})`);
       topMeniscus.addColorStop(1, "rgba(15, 23, 42, 0)");
       ctx.fillStyle = topMeniscus;
-      ctx.fillRect(d.x - rx * 1.3, d.y - boundH, rx * 2.6, boundH * 0.6);
+      ctx.fillRect(-rx * 1.3, -boundH, rx * 2.6, boundH * 0.6);
 
       ctx.restore();
 
@@ -1518,11 +1629,11 @@ export class AmbientCanvas {
         ctx.save();
         ctx.lineWidth = 0.95;
         ctx.strokeStyle = `rgba(255, 118, 96, ${(d.alpha * 0.26).toFixed(3)})`;
-        this.traceOrganicDropPath(ctx, d, rx * 0.99, ry * 0.99, 0.75, 0.85);
+        this.traceOrganicDropPath(ctx, d, rx * 0.99, ry * 0.99, gravityDroop, 0.75, 0.85);
         ctx.stroke();
 
         ctx.strokeStyle = `rgba(88, 198, 255, ${(d.alpha * 0.28).toFixed(3)})`;
-        this.traceOrganicDropPath(ctx, d, rx * 0.99, ry * 0.99, -0.75, -0.7);
+        this.traceOrganicDropPath(ctx, d, rx * 0.99, ry * 0.99, gravityDroop, -0.75, -0.7);
         ctx.stroke();
         ctx.restore();
       }
@@ -1534,8 +1645,10 @@ export class AmbientCanvas {
           ? `rgba(255, 255, 255, ${(d.alpha * 0.34).toFixed(3)})`
           : `rgba(214, 234, 255, ${(d.alpha * 0.28).toFixed(3)})`;
       ctx.lineWidth = 0.75;
-      this.traceOrganicDropPath(ctx, d, rx, ry);
+      this.traceOrganicDropPath(ctx, d, rx, ry, gravityDroop);
       ctx.stroke();
+
+      ctx.restore();
     }
   }
 

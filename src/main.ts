@@ -45,6 +45,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   weatherMode: "auto",
   tempMode: "auto",
   rainChromaticEnabled: true,
+  tiltSensorEnabled: false,
   weatherLat: null,
   weatherLon: null,
   weatherPlaceLabel: "",
@@ -113,6 +114,7 @@ declare global {
     __luminaApplyConfig?: (json: string) => void;
     __luminaTouch?: (type: "down" | "move" | "tap" | "doubletap", nx: number, ny: number) => void;
     __luminaWake?: () => void;
+    __luminaTilt?: (gx: number, gy: number) => void;
   }
 }
 
@@ -141,6 +143,8 @@ function parseQueryOverrides(): Partial<AppSettings> {
   if (params.get("flip") === "1") overrides.flipX = true;
   if (params.get("particles") === "0") overrides.particlesEnabled = false;
   if (params.get("chromatic") === "0") overrides.rainChromaticEnabled = false;
+  if (params.get("tilt") === "1") overrides.tiltSensorEnabled = true;
+  if (params.get("tilt") === "0") overrides.tiltSensorEnabled = false;
   return overrides;
 }
 
@@ -355,6 +359,8 @@ class LuminaApp {
   private lastTapTime = 0;
   private lastWakeTime = 0;
   private wakeCount = 0;
+  private tiltListenerActive = false;
+  private nativeTiltTimestamp = 0;
 
   public async init(): Promise<void> {
     this.renderShell();
@@ -455,6 +461,13 @@ class LuminaApp {
 
     window.__luminaWake = () => {
       this.triggerWakeReaction(false);
+    };
+
+    window.__luminaTilt = (gx: number, gy: number) => {
+      this.nativeTiltTimestamp = performance.now();
+      if (this.settings.tiltSensorEnabled) {
+        this.ambient?.setTiltGravity(gx, gy);
+      }
     };
 
     document.addEventListener("visibilitychange", () => {
@@ -804,8 +817,83 @@ class LuminaApp {
     this.ambient?.setWeather(active, isDay);
     this.ambient?.setTemperatureEffect(temp);
     this.ambient?.setRainChromaticEnabled(this.settings.rainChromaticEnabled);
+    void this.syncTiltSensor(false);
     this.updateMockLockHeader();
     this.updateAmbientComment();
+  }
+
+  private handleDeviceOrientation = (e: DeviceOrientationEvent): void => {
+    if (!this.settings.tiltSensorEnabled) return;
+    // Prefer native Android WallpaperService gravity feed when active
+    if (performance.now() - this.nativeTiltTimestamp < 1200) return;
+    if (e.beta === null || e.gamma === null) return;
+
+    const betaRad = (e.beta * Math.PI) / 180;
+    const gammaRad = (e.gamma * Math.PI) / 180;
+    let gx = Math.sin(gammaRad);
+    let gy = Math.sin(betaRad) * Math.cos(gammaRad);
+
+    // Adjust for screen orientation angle (landscape / inverted)
+    const screenAngle =
+      typeof screen !== "undefined" && screen.orientation && typeof screen.orientation.angle === "number"
+        ? screen.orientation.angle
+        : 0;
+    if (screenAngle === 90) {
+      const ox = gx;
+      gx = gy;
+      gy = -ox;
+    } else if (screenAngle === 270 || screenAngle === -90) {
+      const ox = gx;
+      gx = -gy;
+      gy = ox;
+    } else if (screenAngle === 180) {
+      gx = -gx;
+      gy = -gy;
+    }
+
+    this.ambient?.setTiltGravity(gx, gy);
+  };
+
+  private async syncTiltSensor(requestPermissionFromGesture: boolean): Promise<void> {
+    const enabled = this.settings.tiltSensorEnabled;
+    this.ambient?.setTiltSensorEnabled(enabled);
+
+    if (!enabled) {
+      if (this.tiltListenerActive) {
+        window.removeEventListener("deviceorientation", this.handleDeviceOrientation);
+        this.tiltListenerActive = false;
+      }
+      return;
+    }
+
+    if (typeof window === "undefined" || typeof DeviceOrientationEvent === "undefined") {
+      return;
+    }
+
+    // Request iOS Safari motion/orientation permission when toggled by user gesture
+    const doe = DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<"granted" | "denied">;
+    };
+    if (requestPermissionFromGesture && typeof doe.requestPermission === "function") {
+      try {
+        const res = await doe.requestPermission();
+        if (res !== "granted") {
+          this.settings.tiltSensorEnabled = false;
+          this.ambient?.setTiltSensorEnabled(false);
+          saveSettings(this.settings);
+          this.renderSettingsBody();
+          this.showBubble("傾きセンサーの許可がオフになっています。", 2600);
+          return;
+        }
+      } catch {
+        // ignore if unsupported
+      }
+    }
+
+    if (!this.tiltListenerActive) {
+      window.addEventListener("deviceorientation", this.handleDeviceOrientation, { passive: true });
+      this.tiltListenerActive = true;
+    }
   }
 
   private updateAmbientComment(): void {
@@ -1161,6 +1249,13 @@ class LuminaApp {
           <span>雨粒の縁の虹色屈折（スペクトラム色収差）</span>
           <input type="checkbox" ${s.rainChromaticEnabled ? "checked" : ""} data-toggle="rainChromaticEnabled" />
         </label>
+        <label class="toggle-row" style="margin-top:4px;">
+          <span>傾きセンサーで雨粒の流れる向き・形を変化</span>
+          <input type="checkbox" ${s.tiltSensorEnabled ? "checked" : ""} data-toggle="tiltSensorEnabled" />
+        </label>
+        <div class="hint-text" style="margin-top:2px;">
+          ONにするとスマホの傾きに合わせて雨粒が斜めに流れたり、平置き時に丸く止まったりします。
+        </div>
       </div>
 
       <div class="setting-section">
@@ -1737,6 +1832,11 @@ class LuminaApp {
       } else if (key === "rainChromaticEnabled") {
         this.settings.rainChromaticEnabled = input.checked;
         this.ambient.setRainChromaticEnabled(input.checked);
+      } else if (key === "tiltSensorEnabled") {
+        this.settings.tiltSensorEnabled = input.checked;
+        saveSettings(this.settings);
+        void this.syncTiltSensor(true);
+        return;
       } else if (key === "trackPointer") {
         this.settings.trackPointer = input.checked;
         this.avatar.setTrackPointer(input.checked);
