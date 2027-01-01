@@ -27,6 +27,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : AppCompatActivity() {
@@ -79,11 +81,26 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#111827"))
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
+        }
+
+        // Safely push topBar below the status bar / camera cutout on Android 15+ edge-to-edge displays
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val sys = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            topBar.setPadding(
+                dp(16) + sys.left,
+                sys.top + dp(12),
+                dp(16) + sys.right,
+                dp(12)
+            )
+            root.setPadding(0, 0, 0, sys.bottom)
+            insets
         }
 
         val titleView = TextView(this).apply {
@@ -98,7 +115,7 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#4F46E5"))
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             setOnClickListener { openLiveWallpaperPicker() }
         }
 

@@ -407,6 +407,8 @@ export class AmbientCanvas {
   private gravityY = 1;
   private lastGravDirX = 0;
   private lastGravDirY = 1;
+  private moonNormX = 0.78;
+  private moonNormY = 0.13;
   private isDay = true;
   private enabled = true;
 
@@ -604,6 +606,11 @@ export class AmbientCanvas {
       this.targetGravityX = gx;
       this.targetGravityY = gy;
     }
+  }
+
+  public setMoonPosition(nx: number, ny: number): void {
+    if (Number.isFinite(nx)) this.moonNormX = Math.max(0.08, Math.min(0.92, nx));
+    if (Number.isFinite(ny)) this.moonNormY = Math.max(0.06, Math.min(0.75, ny));
   }
 
   public setEnabled(enabled: boolean): void {
@@ -1106,8 +1113,8 @@ export class AmbientCanvas {
       ctx.fill();
     }
 
-    const moonX = this.width * 0.78;
-    const moonY = Math.max(84, this.height * 0.13);
+    const moonX = this.width * this.moonNormX;
+    const moonY = Math.max(44, this.height * this.moonNormY);
     const moonDrawSize = Math.min(96, Math.max(68, this.width * 0.2));
     const cloudVeil = this.isWetGlassWeather()
       ? 0.24

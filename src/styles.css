@@ -14,15 +14,15 @@
 }
 
 [data-surface="light"] {
-  --fg: #1e293b;
-  --fg-muted: rgba(30, 41, 59, 0.72);
-  --glass-bg: rgba(255, 255, 255, 0.62);
-  --glass-bg-strong: rgba(255, 255, 255, 0.88);
-  --glass-border: rgba(15, 23, 42, 0.12);
-  --accent: #6366f1;
-  --accent-strong: #4f46e5;
-  --bubble-bg: rgba(255, 255, 255, 0.95);
-  --bubble-fg: #1e293b;
+  --fg: #0f172a;
+  --fg-muted: #475569;
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-bg-strong: rgba(248, 250, 252, 0.96);
+  --glass-border: rgba(15, 23, 42, 0.16);
+  --accent: #4f46e5;
+  --accent-strong: #4338ca;
+  --bubble-bg: rgba(255, 255, 255, 0.96);
+  --bubble-fg: #0f172a;
   --shadow-soft: 0 12px 32px rgba(15, 23, 42, 0.14);
 }
 
@@ -50,6 +50,7 @@ body,
   width: 100%;
   height: 100dvh;
   overflow: hidden;
+  color: var(--fg);
   transition: background 0.7s ease;
 }
 
@@ -627,6 +628,7 @@ body,
   transform: translate(-50%, 104%);
   border-radius: 26px 26px 0 0;
   background: var(--glass-bg-strong);
+  color: var(--fg);
   border: 1px solid var(--glass-border);
   border-bottom: none;
   backdrop-filter: blur(26px);
@@ -637,6 +639,24 @@ body,
   overflow: hidden;
   transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-surface="light"] .char-card,
+[data-surface="light"] .theme-swatch,
+[data-surface="light"] .weather-chip,
+[data-surface="light"] .preset-btn,
+[data-surface="light"] .small-btn,
+[data-surface="light"] .segmented-control,
+[data-surface="light"] .weather-status-row,
+[data-surface="light"] .wake-pose-chip,
+[data-surface="light"] .quick-reply-btn,
+[data-surface="light"] .icon-close-btn {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+[data-surface="light"] .hint-text {
+  color: #475569;
 }
 
 .bottom-drawer.open {
@@ -1251,6 +1271,162 @@ body,
 }
 
 .wallpaper-shell.native-wallpaper .mock-lock-overlay,
-.wallpaper-shell.native-wallpaper .exit-lock-preview-btn {
+.wallpaper-shell.native-wallpaper .exit-lock-preview-btn,
+.wallpaper-shell.native-wallpaper .layout-edit-overlay {
   display: none !important;
 }
+
+/* Direct On-Screen Layout Edit Mode (Character + Moon Drag) */
+.direct-edit-btn {
+  width: 100%;
+  padding: 11px 14px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  border: 1.5px solid var(--accent);
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.28), rgba(129, 140, 248, 0.16));
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.layout-edit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  pointer-events: none;
+  display: none;
+}
+
+.wallpaper-shell.layout-edit-mode .layout-edit-overlay {
+  display: block;
+}
+
+.wallpaper-shell.layout-edit-mode .hud-dock,
+.wallpaper-shell.layout-edit-mode .exit-lock-preview-btn,
+.wallpaper-shell.layout-edit-mode .restore-hud-btn,
+.wallpaper-shell.layout-edit-mode .ambient-comment-card {
+  display: none !important;
+}
+
+.wallpaper-shell.layout-edit-mode .avatar-stage-wrap {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+}
+
+.wallpaper-shell.layout-edit-mode .avatar-stage {
+  touch-action: none;
+  cursor: grab;
+  outline: 2px dashed rgba(129, 140, 248, 0.78);
+  outline-offset: -8px;
+  border-radius: 26px;
+  z-index: 23;
+}
+
+.wallpaper-shell.layout-edit-mode .avatar-stage:active {
+  cursor: grabbing;
+}
+
+.moon-drag-handle {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  width: 84px;
+  height: 84px;
+  border-radius: 999px;
+  border: 2px dashed rgba(253, 224, 71, 0.88);
+  background: rgba(15, 23, 42, 0.36);
+  box-shadow: 0 0 22px rgba(253, 224, 71, 0.28);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  z-index: 24;
+  color: #fef08a;
+}
+
+.moon-drag-handle:active {
+  cursor: grabbing;
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.moon-drag-icon {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.moon-drag-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.layout-edit-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  transform: translateX(-50%);
+  width: min(94vw, 420px);
+  padding: 12px 14px;
+  border-radius: 22px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: #f8fafc;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  z-index: 26;
+}
+
+.layout-edit-hint {
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-align: center;
+  color: rgba(248, 250, 252, 0.88);
+}
+
+.layout-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.layout-edit-scale {
+  font-size: 0.78rem;
+  font-weight: 700;
+  min-width: 40px;
+  text-align: center;
+  color: #e2e8f0;
+}
+
+.edit-tool-btn {
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.edit-tool-btn.primary {
+  background: #4f46e5;
+  border-color: #6366f1;
+  padding: 8px 14px;
+}
+

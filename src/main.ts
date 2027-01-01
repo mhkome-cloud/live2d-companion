@@ -62,6 +62,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   aiAmbientEnabled: true,
   theme: "auto",
   dayNightMode: "auto",
+  moonX: 0.78,
+  moonY: 0.13,
   particlesEnabled: true,
   weatherMode: "auto",
   tempMode: "auto",
@@ -424,6 +426,14 @@ class LuminaApp {
   private aiAmbientFetchedAt = 0;
   private aiAmbientInFlight = false;
   private lastAiTapAt = 0;
+  private layoutEditMode = false;
+  private moonDragHandleEl!: HTMLElement;
+  private layoutEditScaleEl!: HTMLElement;
+  private activeDragTarget: "avatar" | "moon" | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragOrigOffsetX = 0;
+  private dragOrigOffsetY = 0;
 
   public async init(): Promise<void> {
     this.renderShell();
@@ -786,6 +796,23 @@ class LuminaApp {
           ✕ プレビュー終了
         </button>
 
+        <div class="layout-edit-overlay" aria-label="画面上で配置を調整">
+          <div class="moon-drag-handle" role="slider" aria-label="月の位置をドラッグ">
+            <span class="moon-drag-icon">🌙</span>
+            <span class="moon-drag-label">月をドラッグ</span>
+          </div>
+          <div class="layout-edit-toolbar">
+            <div class="layout-edit-hint">🖐️ キャラと月を直接ドラッグで移動できます</div>
+            <div class="layout-edit-actions">
+              <button type="button" class="edit-tool-btn" data-action="edit-scale-down">－ 縮小</button>
+              <span class="layout-edit-scale">90%</span>
+              <button type="button" class="edit-tool-btn" data-action="edit-scale-up">＋ 拡大</button>
+              <button type="button" class="edit-tool-btn" data-action="edit-layout-reset">リセット</button>
+              <button type="button" class="edit-tool-btn primary" data-action="exit-layout-edit">✓ 完了</button>
+            </div>
+          </div>
+        </div>
+
         <div class="drawer-backdrop"></div>
 
         <section class="bottom-drawer chat-drawer" aria-label="コンパニオンチャット">
@@ -833,6 +860,8 @@ class LuminaApp {
     this.ambientCommentTextEl = root.querySelector(".ambient-comment-text")!;
     this.bubbleEl = root.querySelector(".speech-bubble")!;
     this.stageEl = root.querySelector(".avatar-stage")!;
+    this.moonDragHandleEl = root.querySelector(".moon-drag-handle")!;
+    this.layoutEditScaleEl = root.querySelector(".layout-edit-scale")!;
     this.avatarHostEl = root.querySelector(".avatar-canvas-host")!;
     this.actionStripEl = root.querySelector(".action-strip")!;
     this.navCharLabelEl = root.querySelector(".nav-char-label")!;
@@ -885,6 +914,8 @@ class LuminaApp {
     this.ambient?.setWeather(active, isDay);
     this.ambient?.setTemperatureEffect(temp);
     this.ambient?.setRainChromaticEnabled(this.settings.rainChromaticEnabled);
+    this.ambient?.setMoonPosition(this.settings.moonX, this.settings.moonY);
+    this.updateMoonHandlePosition();
     this.avatar?.setWeather(active);
     void this.syncTiltSensor(false);
     this.updateMockLockHeader();
@@ -1570,6 +1601,9 @@ class LuminaApp {
         <div class="hint-text" style="margin-top:-2px; margin-bottom:8px;">
           ※ 位置・サイズ・表示範囲はキャラクターごとに自動で記憶されます。
         </div>
+        <button type="button" class="direct-edit-btn" data-action="enter-layout-edit">
+          🖐️ 画面上で直接配置（キャラ・月をドラッグ）
+        </button>
         <div class="preset-row">
           ${Object.entries(LAYOUT_PRESETS)
             .map(
@@ -1783,6 +1817,34 @@ class LuminaApp {
     }
   }
 
+  private updateMoonHandlePosition(): void {
+    if (!this.moonDragHandleEl) return;
+    const xPct = Math.max(8, Math.min(92, this.settings.moonX * 100));
+    const yPct = Math.max(6, Math.min(75, this.settings.moonY * 100));
+    this.moonDragHandleEl.style.left = `${xPct.toFixed(2)}%`;
+    this.moonDragHandleEl.style.top = `${yPct.toFixed(2)}%`;
+  }
+
+  private setLayoutEditMode(enabled: boolean): void {
+    this.layoutEditMode = enabled;
+    this.activeDragTarget = null;
+    this.shell.classList.toggle("layout-edit-mode", enabled);
+    if (enabled) {
+      this.setDrawers(false, false);
+      this.shell.classList.add("lock-preview");
+      this.updateMockLockHeader();
+      this.updateMoonHandlePosition();
+      if (this.layoutEditScaleEl) {
+        this.layoutEditScaleEl.textContent = `${Math.round(this.settings.scale * 100)}%`;
+      }
+    } else {
+      this.shell.classList.remove("lock-preview");
+      this.syncCurrentCharacterLayout();
+      saveSettings(this.settings);
+      this.renderSettingsBody();
+    }
+  }
+
   private syncCurrentCharacterLayout(): void {
     const id = this.settings.character;
     if (!this.settings.characterLayouts) {
@@ -1987,12 +2049,59 @@ class LuminaApp {
     );
 
     this.stageEl.addEventListener("pointerdown", (e) => {
+      if (this.layoutEditMode) {
+        e.preventDefault();
+        this.activeDragTarget = "avatar";
+        this.dragStartX = e.clientX;
+        this.dragStartY = e.clientY;
+        this.dragOrigOffsetX = this.settings.offsetX;
+        this.dragOrigOffsetY = this.settings.offsetY;
+        this.stageEl.setPointerCapture?.(e.pointerId);
+        return;
+      }
       trackPoint(e.clientX, e.clientY);
       const now = Date.now();
       const isDoubleTap = now - this.lastTapTime < 340;
       this.lastTapTime = isDoubleTap ? 0 : now;
       this.handleAvatarTap(e.clientX, e.clientY, isDoubleTap);
     });
+
+    this.moonDragHandleEl.addEventListener("pointerdown", (e) => {
+      if (!this.layoutEditMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.activeDragTarget = "moon";
+      this.moonDragHandleEl.setPointerCapture?.(e.pointerId);
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!this.layoutEditMode || !this.activeDragTarget) return;
+      e.preventDefault();
+      if (this.activeDragTarget === "avatar") {
+        const dx = e.clientX - this.dragStartX;
+        const dy = e.clientY - this.dragStartY;
+        this.settings.offsetX = Math.max(-180, Math.min(180, Math.round(this.dragOrigOffsetX + dx)));
+        this.settings.offsetY = Math.max(-260, Math.min(160, Math.round(this.dragOrigOffsetY + dy)));
+        this.applyStageTransform();
+        this.syncCurrentCharacterLayout();
+      } else if (this.activeDragTarget === "moon") {
+        const nx = Math.max(0.08, Math.min(0.92, e.clientX / Math.max(1, window.innerWidth)));
+        const ny = Math.max(0.06, Math.min(0.75, e.clientY / Math.max(1, window.innerHeight)));
+        this.settings.moonX = Number(nx.toFixed(3));
+        this.settings.moonY = Number(ny.toFixed(3));
+        this.ambient.setMoonPosition(this.settings.moonX, this.settings.moonY);
+        this.updateMoonHandlePosition();
+      }
+    });
+
+    const endDrag = () => {
+      if (!this.activeDragTarget) return;
+      this.activeDragTarget = null;
+      this.syncCurrentCharacterLayout();
+      saveSettings(this.settings);
+    };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
 
     this.actionStripEl.addEventListener("click", (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".action-chip");
@@ -2029,6 +2138,41 @@ class LuminaApp {
       } else if (action === "exit-lock-preview") {
         this.shell.classList.remove("lock-preview");
         this.setWallpaperOnly(false);
+      } else if (action === "enter-layout-edit") {
+        this.setLayoutEditMode(true);
+      } else if (action === "exit-layout-edit") {
+        this.setLayoutEditMode(false);
+      } else if (action === "edit-scale-down") {
+        this.settings.scale = Math.max(0.55, Number((this.settings.scale - 0.05).toFixed(2)));
+        this.applyStageTransform();
+        this.syncCurrentCharacterLayout();
+        saveSettings(this.settings);
+        if (this.layoutEditScaleEl) {
+          this.layoutEditScaleEl.textContent = `${Math.round(this.settings.scale * 100)}%`;
+        }
+      } else if (action === "edit-scale-up") {
+        this.settings.scale = Math.min(1.45, Number((this.settings.scale + 0.05).toFixed(2)));
+        this.applyStageTransform();
+        this.syncCurrentCharacterLayout();
+        saveSettings(this.settings);
+        if (this.layoutEditScaleEl) {
+          this.layoutEditScaleEl.textContent = `${Math.round(this.settings.scale * 100)}%`;
+        }
+      } else if (action === "edit-layout-reset") {
+        const def = DEFAULT_CHARACTER_LAYOUTS[this.settings.character];
+        this.settings.scale = def.scale;
+        this.settings.offsetX = def.offsetX;
+        this.settings.offsetY = def.offsetY;
+        this.settings.moonX = DEFAULT_SETTINGS.moonX;
+        this.settings.moonY = DEFAULT_SETTINGS.moonY;
+        this.applyStageTransform();
+        this.syncCurrentCharacterLayout();
+        this.ambient.setMoonPosition(this.settings.moonX, this.settings.moonY);
+        this.updateMoonHandlePosition();
+        saveSettings(this.settings);
+        if (this.layoutEditScaleEl) {
+          this.layoutEditScaleEl.textContent = `${Math.round(this.settings.scale * 100)}%`;
+        }
       } else if (action === "close-drawers") {
         this.setDrawers(false, false);
       } else if (action === "toggle-fullscreen") {

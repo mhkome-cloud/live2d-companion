@@ -116,6 +116,8 @@ export interface AppSettings {
   aiAmbientEnabled: boolean;
   theme: BackgroundThemeId;
   dayNightMode: DayNightMode;
+  moonX: number;
+  moonY: number;
   particlesEnabled: boolean;
   weatherMode: WeatherEffectMode;
   tempMode: TemperatureEffectMode;
