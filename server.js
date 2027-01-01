@@ -385,7 +385,7 @@ app.get("/api/weather", async (req, res) => {
   }
 
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&timezone=auto`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto`;
     const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) {
       throw new Error(`Open-Meteo HTTP ${response.status}`);
@@ -394,12 +394,20 @@ app.get("/api/weather", async (req, res) => {
     const current = data?.current || {};
     const code = typeof current.weather_code === "number" ? current.weather_code : 0;
     const mapped = mapWmoCodeToEffect(code);
+    const sunriseIso = data?.daily?.sunrise?.[0] || "";
+    const sunsetIso = data?.daily?.sunset?.[0] || "";
+    const sunriseMs = typeof sunriseIso === "string" && sunriseIso ? Date.parse(sunriseIso) : null;
+    const sunsetMs = typeof sunsetIso === "string" && sunsetIso ? Date.parse(sunsetIso) : null;
     return res.json({
       effect: mapped.effect,
       label: mapped.label,
       weatherCode: code,
       temperatureC: typeof current.temperature_2m === "number" ? Math.round(current.temperature_2m) : null,
       isDay: current.is_day !== 0,
+      sunriseMs: Number.isFinite(sunriseMs) ? sunriseMs : null,
+      sunsetMs: Number.isFinite(sunsetMs) ? sunsetMs : null,
+      sunriseLabel: typeof sunriseIso === "string" && sunriseIso.includes("T") ? sunriseIso.split("T")[1].slice(0, 5) : "",
+      sunsetLabel: typeof sunsetIso === "string" && sunsetIso.includes("T") ? sunsetIso.split("T")[1].slice(0, 5) : "",
       updatedAt: Date.now(),
     });
   } catch (err) {

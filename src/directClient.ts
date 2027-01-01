@@ -538,25 +538,39 @@ function mapWmoCodeToEffect(code: number): { effect: ResolvedWeatherEffect; labe
   return { effect: "cloudy", label: "くもり" };
 }
 
+function parseLocalIsoToMs(iso?: string): { ms: number | null; label: string } {
+  if (typeof iso !== "string" || !iso.includes("T")) return { ms: null, label: "" };
+  const ms = Date.parse(iso);
+  const timePart = iso.split("T")[1]?.slice(0, 5) ?? "";
+  return { ms: Number.isFinite(ms) ? ms : null, label: timePart };
+}
+
 /**
- * Fetches current weather directly from Open-Meteo in Android APK mode (zero Cloud Run hop).
+ * Fetches current weather and today's sunrise/sunset directly from Open-Meteo in Android APK mode.
  */
 export async function fetchOpenMeteoDirect(lat: number, lon: number): Promise<WeatherState> {
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&timezone=auto`;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
   const data = (await res.json()) as {
     current?: { temperature_2m?: number; weather_code?: number; is_day?: number };
+    daily?: { sunrise?: string[]; sunset?: string[] };
   };
   const current = data.current || {};
   const code = typeof current.weather_code === "number" ? current.weather_code : 0;
   const mapped = mapWmoCodeToEffect(code);
+  const sr = parseLocalIsoToMs(data.daily?.sunrise?.[0]);
+  const ss = parseLocalIsoToMs(data.daily?.sunset?.[0]);
   return {
     effect: mapped.effect,
     label: mapped.label,
     weatherCode: code,
     temperatureC: typeof current.temperature_2m === "number" ? Math.round(current.temperature_2m) : null,
     isDay: current.is_day !== 0,
+    sunriseMs: sr.ms,
+    sunsetMs: ss.ms,
+    sunriseLabel: sr.label,
+    sunsetLabel: ss.label,
     updatedAt: Date.now(),
   };
 }

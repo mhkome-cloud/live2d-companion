@@ -1,4 +1,9 @@
-import type { ResolvedTempEffect, ResolvedThemeId, ResolvedWeatherEffect } from "./types";
+import type {
+  ResolvedTempEffect,
+  ResolvedThemeId,
+  ResolvedWeatherEffect,
+  TwilightPhase,
+} from "./types";
 
 interface Particle {
   x: number;
@@ -409,6 +414,8 @@ export class AmbientCanvas {
   private lastGravDirY = 1;
   private moonNormX = 0.78;
   private moonNormY = 0.13;
+  private twilight: TwilightPhase = "none";
+  private twilightStrength = 0;
   private isDay = true;
   private enabled = true;
 
@@ -611,6 +618,11 @@ export class AmbientCanvas {
   public setMoonPosition(nx: number, ny: number): void {
     if (Number.isFinite(nx)) this.moonNormX = Math.max(0.08, Math.min(0.92, nx));
     if (Number.isFinite(ny)) this.moonNormY = Math.max(0.06, Math.min(0.75, ny));
+  }
+
+  public setTwilight(phase: TwilightPhase, strength: number): void {
+    this.twilight = phase;
+    this.twilightStrength = Math.max(0, Math.min(1, Number.isFinite(strength) ? strength : 0));
   }
 
   public setEnabled(enabled: boolean): void {
@@ -1918,11 +1930,75 @@ export class AmbientCanvas {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  private drawTwilightGlow(ctx: CanvasRenderingContext2D, t: number): void {
+    if (this.twilight === "none" || this.twilightStrength <= 0.02) return;
+    const s = this.twilightStrength;
+    const cx = this.width * this.moonNormX;
+    const cy = Math.max(44, this.height * this.moonNormY);
+    const pulse = 0.94 + 0.06 * Math.sin(t * 0.7);
+    const outerR = Math.max(this.width, this.height) * 0.62;
+    const isDawn = this.twilight === "dawn";
+
+    ctx.save();
+
+    // 1. Broad atmospheric sky wash radiating from the moon/sun position
+    const skyGlow = ctx.createRadialGradient(cx, cy, 8, cx, cy, outerR);
+    if (isDawn) {
+      skyGlow.addColorStop(0, `rgba(255, 241, 198, ${(0.58 * s * pulse).toFixed(3)})`);
+      skyGlow.addColorStop(0.24, `rgba(253, 186, 116, ${(0.38 * s).toFixed(3)})`);
+      skyGlow.addColorStop(0.54, `rgba(251, 113, 133, ${(0.22 * s).toFixed(3)})`);
+      skyGlow.addColorStop(1, "rgba(251, 113, 133, 0)");
+    } else {
+      skyGlow.addColorStop(0, `rgba(254, 215, 170, ${(0.58 * s * pulse).toFixed(3)})`);
+      skyGlow.addColorStop(0.22, `rgba(249, 115, 22, ${(0.42 * s).toFixed(3)})`);
+      skyGlow.addColorStop(0.52, `rgba(190, 24, 93, ${(0.26 * s).toFixed(3)})`);
+      skyGlow.addColorStop(1, "rgba(88, 28, 135, 0)");
+    }
+    ctx.fillStyle = skyGlow;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // 2. Soft luminous solar orb right at the moon/celestial position
+    const orbR = Math.min(44, Math.max(28, this.width * 0.085));
+    const orb = ctx.createRadialGradient(cx, cy, 2, cx, cy, orbR * 2.1);
+    if (isDawn) {
+      orb.addColorStop(0, `rgba(255, 251, 235, ${(0.85 * s).toFixed(3)})`);
+      orb.addColorStop(0.38, `rgba(254, 215, 170, ${(0.46 * s).toFixed(3)})`);
+      orb.addColorStop(1, "rgba(253, 186, 116, 0)");
+    } else {
+      orb.addColorStop(0, `rgba(255, 237, 213, ${(0.82 * s).toFixed(3)})`);
+      orb.addColorStop(0.36, `rgba(251, 146, 60, ${(0.5 * s).toFixed(3)})`);
+      orb.addColorStop(1, "rgba(234, 88, 12, 0)");
+    }
+    ctx.fillStyle = orb;
+    ctx.beginPath();
+    ctx.arc(cx, cy, orbR * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3. Gentle horizon ribbon glow across the upper-mid sky
+    const band = ctx.createLinearGradient(0, Math.max(0, cy - 90), 0, cy + 160);
+    band.addColorStop(0, "rgba(255, 255, 255, 0)");
+    band.addColorStop(
+      0.48,
+      isDawn
+        ? `rgba(254, 205, 211, ${(0.2 * s).toFixed(3)})`
+        : `rgba(251, 146, 60, ${(0.22 * s).toFixed(3)})`
+    );
+    band.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = band;
+    ctx.fillRect(0, Math.max(0, cy - 90), this.width, 250);
+
+    ctx.restore();
+  }
+
   private render(dt: number, t: number): void {
     const bg = this.bgCtx;
     const fg = this.fgCtx;
     bg.clearRect(0, 0, this.width, this.height);
     fg.clearRect(0, 0, this.width, this.height);
+
+    if (this.twilight !== "none" && this.twilightStrength > 0.02) {
+      this.drawTwilightGlow(bg, t);
+    }
 
     if (!this.isDay) {
       this.drawNightSkyMoon(bg, t);

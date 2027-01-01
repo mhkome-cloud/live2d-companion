@@ -25,6 +25,7 @@ import type {
   ResolvedThemeId,
   ResolvedWeatherEffect,
   TemperatureEffectMode,
+  TwilightPhase,
   WeatherEffectMode,
   WeatherState,
 } from "./types";
@@ -262,12 +263,21 @@ function saveSettings(settings: AppSettings): void {
 function resolveTheme(
   theme: BackgroundThemeId,
   hasCustomBg: boolean,
-  dayNightMode: DayNightMode
+  dayNightMode: DayNightMode,
+  sunriseMs: number | null = null,
+  sunsetMs: number | null = null
 ): ResolvedThemeId {
   if (theme === "custom" && hasCustomBg) return "custom";
   if (theme !== "auto" && theme !== "custom") return theme;
   if (dayNightMode === "night") return "midnight";
   if (dayNightMode === "day") return "daylight";
+  if (sunriseMs !== null && sunsetMs !== null) {
+    const now = Date.now();
+    if (now >= sunriseMs - 35 * 60_000 && now < sunriseMs + 60 * 60_000) return "morning";
+    if (now >= sunriseMs + 60 * 60_000 && now < sunsetMs - 50 * 60_000) return "daylight";
+    if (now >= sunsetMs - 50 * 60_000 && now < sunsetMs + 35 * 60_000) return "sunset";
+    return "midnight";
+  }
   const hour = new Date().getHours();
   if (hour >= 5 && hour < 11) return "morning";
   if (hour >= 11 && hour < 17) return "daylight";
@@ -374,6 +384,10 @@ class LuminaApp {
     weatherCode: null,
     isDay: new Date().getHours() >= 6 && new Date().getHours() < 18,
     label: "未取得",
+    sunriseMs: null,
+    sunsetMs: null,
+    sunriseLabel: "",
+    sunsetLabel: "",
     updatedAt: 0,
   };
   private interactionIds: Record<CharacterId, string | null> = {
@@ -889,11 +903,48 @@ class LuminaApp {
   private resolveIsDay(): boolean {
     if (this.settings.dayNightMode === "day") return true;
     if (this.settings.dayNightMode === "night") return false;
+    // Real-time check against today's exact sunrise/sunset timestamps (no waiting for next 20-min fetch!)
+    if (this.weatherState.sunriseMs !== null && this.weatherState.sunsetMs !== null) {
+      const now = Date.now();
+      return now >= this.weatherState.sunriseMs && now < this.weatherState.sunsetMs;
+    }
     if (this.settings.weatherMode === "auto" && this.weatherState.updatedAt > 0) {
       return this.weatherState.isDay;
     }
     const h = new Date().getHours();
     return h >= 6 && h < 18;
+  }
+
+  private resolveTwilight(): { phase: TwilightPhase; strength: number } {
+    if (this.settings.dayNightMode !== "auto") {
+      return { phase: "none", strength: 0 };
+    }
+    const now = Date.now();
+    if (this.weatherState.sunriseMs !== null && this.weatherState.sunsetMs !== null) {
+      const srDiff = now - this.weatherState.sunriseMs;
+      if (srDiff >= -35 * 60_000 && srDiff <= 45 * 60_000) {
+        const strength = Math.max(0, 1 - Math.abs(srDiff) / (45 * 60_000));
+        return { phase: "dawn", strength };
+      }
+      const ssDiff = now - this.weatherState.sunsetMs;
+      if (ssDiff >= -45 * 60_000 && ssDiff <= 35 * 60_000) {
+        const strength = Math.max(0, 1 - Math.abs(ssDiff) / (45 * 60_000));
+        return { phase: "dusk", strength };
+      }
+      return { phase: "none", strength: 0 };
+    }
+    // Fallback twilight window when location is not yet fetched
+    const d = new Date(now);
+    const mins = d.getHours() * 60 + d.getMinutes();
+    if (mins >= 5 * 60 + 30 && mins <= 7 * 60) {
+      const strength = Math.max(0, 1 - Math.abs(mins - (6 * 60 + 15)) / 45);
+      return { phase: "dawn", strength };
+    }
+    if (mins >= 17 * 60 && mins <= 18 * 60 + 30) {
+      const strength = Math.max(0, 1 - Math.abs(mins - (17 * 60 + 45)) / 45);
+      return { phase: "dusk", strength };
+    }
+    return { phase: "none", strength: 0 };
   }
 
   private getActiveWeatherEffect(): ResolvedWeatherEffect {
@@ -918,9 +969,11 @@ class LuminaApp {
     const active = this.getActiveWeatherEffect();
     const isDay = this.resolveIsDay();
     const temp = this.resolveTempEffect();
+    const twilight = this.resolveTwilight();
     this.shell.dataset.weather = active;
     this.shell.dataset.time = isDay ? "day" : "night";
     this.ambient?.setWeather(active, isDay);
+    this.ambient?.setTwilight(twilight.phase, twilight.strength);
     this.ambient?.setTemperatureEffect(temp);
     this.ambient?.setRainChromaticEnabled(this.settings.rainChromaticEnabled);
     this.ambient?.setMoonPosition(this.settings.moonX, this.settings.moonY);
@@ -1385,6 +1438,10 @@ class LuminaApp {
           weatherCode: typeof data.weatherCode === "number" ? data.weatherCode : null,
           isDay: data.isDay !== false,
           label: typeof data.label === "string" ? data.label : "取得済み",
+          sunriseMs: typeof data.sunriseMs === "number" ? data.sunriseMs : null,
+          sunsetMs: typeof data.sunsetMs === "number" ? data.sunsetMs : null,
+          sunriseLabel: typeof data.sunriseLabel === "string" ? data.sunriseLabel : "",
+          sunsetLabel: typeof data.sunsetLabel === "string" ? data.sunsetLabel : "",
           updatedAt: Date.now(),
         };
       }
@@ -1446,7 +1503,9 @@ class LuminaApp {
     const resolved = resolveTheme(
       this.settings.theme,
       Boolean(this.settings.customBgDataUrl),
-      this.settings.dayNightMode
+      this.settings.dayNightMode,
+      this.weatherState.sunriseMs,
+      this.weatherState.sunsetMs
     );
     const light = isLightSurface(resolved);
     this.shell.dataset.theme = resolved;
@@ -1480,7 +1539,9 @@ class LuminaApp {
     const resolved = resolveTheme(
       this.settings.theme,
       Boolean(this.settings.customBgDataUrl),
-      this.settings.dayNightMode
+      this.settings.dayNightMode,
+      this.weatherState.sunriseMs,
+      this.weatherState.sunsetMs
     );
     this.stageEl.classList.toggle("is-eye", this.settings.character === "eye");
     this.avatar.mount({
@@ -1678,6 +1739,11 @@ class LuminaApp {
                 ${moonImgUrl ? `<img class="moon-thumb" src="${moonImgUrl}" alt="本日の月" />` : ""}
                 <small>本日の月: ${moonInfo.name}（月齢 ${moonInfo.age}）</small>
               </div>
+              ${
+                this.weatherState.sunriseLabel && this.weatherState.sunsetLabel
+                  ? `<div style="margin-top:3px;"><small>🌅 日の出 ${escapeHtml(this.weatherState.sunriseLabel)} ／ 🌇 日の入り ${escapeHtml(this.weatherState.sunsetLabel)}</small></div>`
+                  : ""
+              }
             </div>
             <button type="button" class="small-btn" data-action="fetch-location-weather">📍 現在地取得</button>
           </div>
@@ -2544,6 +2610,13 @@ class LuminaApp {
       this.clockTimeEl.textContent = formatTimeNow();
       this.clockDateEl.textContent = formatDateNow();
       this.clockStatusEl.textContent = `✨ ${getTimeGreeting(now.getHours())}`;
+      // Real-time day/night & dawn/dusk twilight check against today's sunrise/sunset
+      const isDay = this.resolveIsDay();
+      const active = this.getActiveWeatherEffect();
+      const twilight = this.resolveTwilight();
+      this.shell.dataset.time = isDay ? "day" : "night";
+      this.ambient?.setWeather(active, isDay);
+      this.ambient?.setTwilight(twilight.phase, twilight.strength);
       this.updateMockLockHeader();
       this.updateAmbientComment();
       if (this.settings.theme === "auto") {

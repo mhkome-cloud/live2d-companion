@@ -48,12 +48,18 @@ export type TemperatureEffectMode =
 
 export type ResolvedTempEffect = Exclude<TemperatureEffectMode, "auto">;
 
+export type TwilightPhase = "none" | "dawn" | "dusk";
+
 export interface WeatherState {
   effect: ResolvedWeatherEffect;
   temperatureC: number | null;
   weatherCode: number | null;
   isDay: boolean;
   label: string;
+  sunriseMs: number | null;
+  sunsetMs: number | null;
+  sunriseLabel: string;
+  sunsetLabel: string;
   updatedAt: number;
 }
 
