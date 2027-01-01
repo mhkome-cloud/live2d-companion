@@ -1,7 +1,14 @@
 import "./styles.css";
 import { AmbientCanvas, getMoonPhase, getMoonPhaseLabel } from "./ambientCanvas";
 import { CHARACTER_META, UnifiedAvatarController } from "./avatarController";
-import { callGeminiDirect, fetchOpenMeteoDirect, generateInstantLocalReply } from "./directClient";
+import {
+  buildAmbientUserPrompt,
+  callGeminiAmbientDirect,
+  callGeminiDirect,
+  fetchOpenMeteoDirect,
+  generateInstantLocalReply,
+  type AmbientContext,
+} from "./directClient";
 import type {
   AppSettings,
   BackgroundThemeId,
@@ -40,6 +47,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     eye: ["blink", "bye"],
   },
   ambientCommentEnabled: true,
+  aiAmbientEnabled: true,
   theme: "auto",
   dayNightMode: "auto",
   particlesEnabled: true,
@@ -365,6 +373,11 @@ class LuminaApp {
   private wakeCount = 0;
   private tiltListenerActive = false;
   private nativeTiltTimestamp = 0;
+  private aiAmbientCacheKey = "";
+  private aiAmbientText = "";
+  private aiAmbientFetchedAt = 0;
+  private aiAmbientInFlight = false;
+  private lastAiTapAt = 0;
 
   public async init(): Promise<void> {
     this.renderShell();
@@ -452,14 +465,8 @@ class LuminaApp {
       if (this.settings.trackPointer) {
         this.avatar.lookAtClientPoint(cx, cy);
       }
-      if (type === "tap") {
-        this.spawnTapRipple(cx, cy);
-        const line = this.avatar.triggerTapReaction(false);
-        this.showBubble(line, 3000);
-      } else if (type === "doubletap") {
-        this.spawnTapRipple(cx, cy);
-        const line = this.avatar.triggerTapReaction(true);
-        this.showBubble(line, 3400);
+      if (type === "tap" || type === "doubletap") {
+        this.handleAvatarTap(cx, cy, type === "doubletap");
       }
     };
 
@@ -503,6 +510,10 @@ class LuminaApp {
       }
     }
 
+    // Trigger initial AI real-time ambient comment if Gemini is configured
+    this.restoreAiAmbientCache();
+    void this.requestAiAmbientComment("ambient", false);
+
     if (!isNativeWallpaper && !isLockPreview) {
       window.setTimeout(() => {
         this.showBubble(CHARACTER_META[this.settings.character].greeting, 4000);
@@ -535,6 +546,9 @@ class LuminaApp {
     } else {
       this.avatar.setExpression("happy", 2400);
     }
+
+    // Refresh cached AI real-time ambient comment (respects 30-min cache to save quota)
+    void this.requestAiAmbientComment("ambient", false);
 
     const weatherLine = getWeatherGreeting(activeWeather);
     let line: string;
@@ -570,7 +584,11 @@ class LuminaApp {
             : "静かな夜ですね🌙 あまり無理しないでくださいね。";
     }
 
-    this.showBubble(line, 3400);
+    if (this.settings.ambientCommentEnabled) {
+      this.showTransientAmbientNotice(line, "✨ おかえり", 4200);
+    } else {
+      this.showBubble(line, 3400);
+    }
   }
 
   private renderShell(): void {
@@ -1022,8 +1040,225 @@ class LuminaApp {
       }
     }
 
-    const idx = Math.floor(Date.now() / (3 * 60 * 1000)) % candidates.length;
-    this.ambientCommentTextEl.textContent = candidates[idx];
+    const cacheKey = this.getAiAmbientCacheKey();
+    const cacheValid =
+      this.settings.aiAmbientEnabled &&
+      this.aiAmbientText &&
+      this.aiAmbientCacheKey === cacheKey &&
+      Date.now() - this.aiAmbientFetchedAt < 30 * 60 * 1000;
+
+    if (cacheValid) {
+      const timeTag =
+        hour >= 5 && hour < 11
+          ? `✨ 朝のアドバイス・${weatherLabel}`
+          : hour >= 21 || hour < 5
+            ? `✨ 夜のひとこと・${weatherLabel}`
+            : `✨ ${weatherLabel}`;
+      this.ambientCommentTagEl.textContent = timeTag;
+      this.ambientCommentTextEl.textContent = this.aiAmbientText;
+    } else {
+      const idx = Math.floor(Date.now() / (3 * 60 * 1000)) % candidates.length;
+      this.ambientCommentTextEl.textContent = candidates[idx];
+    }
+  }
+
+  private hasGeminiAvailable(): boolean {
+    return (
+      Boolean(this.settings.geminiApiKey.trim()) ||
+      (!IS_ANDROID_APK && this.serverGeminiConfigured)
+    );
+  }
+
+  private getAiAmbientCacheKey(): string {
+    const hour = new Date().getHours();
+    const timeBucket =
+      hour >= 5 && hour < 11
+        ? "morning"
+        : hour >= 11 && hour < 17
+          ? "day"
+          : hour >= 17 && hour < 21
+            ? "evening"
+            : "night";
+    return `${this.settings.character}:${this.getActiveWeatherEffect()}:${this.resolveTempEffect()}:${this.resolveIsDay() ? "d" : "n"}:${timeBucket}`;
+  }
+
+  private restoreAiAmbientCache(): void {
+    try {
+      const raw = localStorage.getItem("lumina_ai_ambient_cache_v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { key?: string; text?: string; ts?: number };
+      if (parsed.key && parsed.text && typeof parsed.ts === "number") {
+        this.aiAmbientCacheKey = parsed.key;
+        this.aiAmbientText = parsed.text;
+        this.aiAmbientFetchedAt = parsed.ts;
+        this.updateAmbientComment();
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private saveAiAmbientCache(key: string, text: string, ts: number): void {
+    try {
+      localStorage.setItem("lumina_ai_ambient_cache_v1", JSON.stringify({ key, text, ts }));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private buildAmbientContext(trigger: "ambient" | "tap" | "doubletap"): AmbientContext {
+    const now = new Date();
+    const weather = this.getActiveWeatherEffect();
+    const temp = this.resolveTempEffect();
+    const isDay = this.resolveIsDay();
+    const moon = getMoonPhaseLabel(getMoonPhase(now));
+    const weatherLabel =
+      this.settings.weatherMode === "auto" && this.weatherState.updatedAt > 0
+        ? this.weatherState.label
+        : WEATHER_OPTIONS.find((w) => w.id === weather)?.label ?? "穏やか";
+    const tempEffectLabel =
+      TEMP_OPTIONS.find((t) => t.id === temp)?.label ?? "快適";
+
+    return {
+      trigger,
+      hour: now.getHours(),
+      minute: now.getMinutes(),
+      weekday: WEEKDAYS[now.getDay()],
+      weatherLabel,
+      temperatureC:
+        this.settings.weatherMode === "auto" ? this.weatherState.temperatureC : null,
+      tempEffectLabel,
+      isDay,
+      moonName: moon.name,
+      moonAge: moon.age,
+    };
+  }
+
+  private showTransientAmbientNotice(text: string, tag: string, durationMs = 7000): void {
+    if (!this.ambientCommentCardEl) return;
+    if (this.chatNoticeTimer !== null) {
+      window.clearTimeout(this.chatNoticeTimer);
+      this.chatNoticeTimer = null;
+    }
+    const meta = CHARACTER_META[this.settings.character];
+    this.ambientCommentAuthorEl.textContent = meta.name;
+    this.ambientCommentTagEl.textContent = tag;
+    this.ambientCommentTextEl.textContent = text;
+    this.ambientCommentCardEl.classList.remove("hidden");
+
+    this.chatNoticeTimer = window.setTimeout(() => {
+      this.chatNoticeTimer = null;
+      this.ambientCommentCardEl.classList.remove("chat-reply");
+      this.updateAmbientComment();
+    }, durationMs);
+  }
+
+  private handleAvatarTap(cx: number, cy: number, isDoubleTap: boolean): void {
+    this.spawnTapRipple(cx, cy);
+    const line = this.avatar.triggerTapReaction(isDoubleTap);
+    if (this.settings.ambientCommentEnabled) {
+      this.showTransientAmbientNotice(line, isDoubleTap ? "💫 タップ反応" : "👆 タップ反応", 6500);
+    } else {
+      this.showBubble(line, isDoubleTap ? 3400 : 3000);
+    }
+    if (this.settings.aiAmbientEnabled && this.hasGeminiAvailable()) {
+      void this.requestAiAmbientComment(isDoubleTap ? "doubletap" : "tap", false);
+    }
+  }
+
+  private async requestAiAmbientComment(
+    trigger: "ambient" | "tap" | "doubletap",
+    force = false
+  ): Promise<void> {
+    if (!this.settings.ambientCommentEnabled || !this.settings.aiAmbientEnabled) return;
+    if (!this.hasGeminiAvailable() || this.aiAmbientInFlight) return;
+
+    const now = Date.now();
+    const cacheKey = this.getAiAmbientCacheKey();
+
+    if (trigger === "ambient") {
+      if (
+        !force &&
+        this.aiAmbientText &&
+        this.aiAmbientCacheKey === cacheKey &&
+        now - this.aiAmbientFetchedAt < 30 * 60 * 1000
+      ) {
+        return;
+      }
+    } else {
+      const cooldownMs = trigger === "doubletap" ? 5000 : 15000;
+      if (!force && now - this.lastAiTapAt < cooldownMs) return;
+      this.lastAiTapAt = now;
+    }
+
+    this.aiAmbientInFlight = true;
+    const charId = this.settings.character;
+    const apiKey = this.settings.geminiApiKey.trim();
+    const ctx = this.buildAmbientContext(trigger);
+
+    try {
+      let result: { reply: string; expression: CompanionExpression; pose: CompanionPose } | null = null;
+      if (IS_ANDROID_APK && apiKey) {
+        const direct = await callGeminiAmbientDirect({
+          apiKey,
+          character: charId,
+          context: ctx,
+        });
+        if (direct) {
+          result = { reply: direct.reply, expression: direct.expression, pose: direct.pose };
+        }
+      } else {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (apiKey) headers["x-gemini-api-key"] = apiKey;
+        const res = await fetch(`${API_BASE}/api/ambient`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            character: charId,
+            prompt: buildAmbientUserPrompt(ctx),
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.reply === "string" && data.reply.trim()) {
+            result = {
+              reply: data.reply.trim(),
+              expression: (data.expression || "happy") as CompanionExpression,
+              pose: (data.pose || "none") as CompanionPose,
+            };
+          }
+        }
+      }
+
+      if (result && charId === this.settings.character) {
+        this.avatar.setExpression(result.expression, 3200);
+        if (result.pose !== "none") {
+          this.avatar.playPose(result.pose);
+        }
+        if (trigger === "ambient") {
+          this.aiAmbientCacheKey = cacheKey;
+          this.aiAmbientText = result.reply;
+          this.aiAmbientFetchedAt = Date.now();
+          this.saveAiAmbientCache(cacheKey, result.reply, this.aiAmbientFetchedAt);
+          if (this.chatNoticeTimer !== null) {
+            window.clearTimeout(this.chatNoticeTimer);
+            this.chatNoticeTimer = null;
+          }
+          this.ambientCommentCardEl.classList.remove("chat-reply");
+          this.updateAmbientComment();
+        } else {
+          this.showTransientAmbientNotice(
+            result.reply,
+            trigger === "doubletap" ? "✨ AIタップ反応" : "✨ AIひとこと",
+            12000
+          );
+        }
+      }
+    } catch {
+      // Keep local fallback silently
+    } finally {
+      this.aiAmbientInFlight = false;
+    }
   }
 
   private applyBustFrame(): void {
@@ -1370,6 +1605,13 @@ class LuminaApp {
           <input type="checkbox" ${s.ambientCommentEnabled ? "checked" : ""} data-toggle="ambientCommentEnabled" />
         </label>
         <label class="toggle-row">
+          <span>AI リアルタイムひとこと（朝晩アドバイス＆タップ反応）</span>
+          <input type="checkbox" ${s.aiAmbientEnabled ? "checked" : ""} data-toggle="aiAmbientEnabled" />
+        </label>
+        <div class="hint-text" style="margin-top:-2px; margin-bottom:6px;">
+          APIキー設定時、朝は服装・傘アドバイス、夜はねぎらい＆月齢トークを30分おきに自動生成し、キャラをタップするとAIが反応します。
+        </div>
+        <label class="toggle-row">
           <span>ポインター・指への視線追従</span>
           <input type="checkbox" ${s.trackPointer ? "checked" : ""} data-toggle="trackPointer" />
         </label>
@@ -1394,6 +1636,7 @@ class LuminaApp {
         <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:8px;">
           <button type="button" class="small-btn" data-action="enter-lock-preview">🔒 ロック画面プレビュー</button>
           <button type="button" class="small-btn" data-action="test-wake-reaction">⚡ 点灯リアクションを試す</button>
+          <button type="button" class="small-btn" data-action="refresh-ai-ambient">✨ AIひとことを更新</button>
           <button type="button" class="small-btn" data-action="toggle-fullscreen">全画面表示</button>
         </div>
       </div>
@@ -1670,12 +1913,10 @@ class LuminaApp {
 
     this.stageEl.addEventListener("pointerdown", (e) => {
       trackPoint(e.clientX, e.clientY);
-      this.spawnTapRipple(e.clientX, e.clientY);
       const now = Date.now();
       const isDoubleTap = now - this.lastTapTime < 340;
       this.lastTapTime = isDoubleTap ? 0 : now;
-      const line = this.avatar.triggerTapReaction(isDoubleTap);
-      this.showBubble(line, 3200);
+      this.handleAvatarTap(e.clientX, e.clientY, isDoubleTap);
     });
 
     this.actionStripEl.addEventListener("click", (e) => {
@@ -1726,6 +1967,18 @@ class LuminaApp {
       } else if (action === "test-wake-reaction") {
         this.setDrawers(false, false);
         this.triggerWakeReaction(true);
+      } else if (action === "refresh-ai-ambient") {
+        this.setDrawers(false, false);
+        if (!this.hasGeminiAvailable()) {
+          this.showTransientAmbientNotice(
+            "AIひとことを使うには、カスタム下部の「AI会話設定」にGemini APIキーを保存してください。",
+            "💡 APIキー未設定",
+            5200
+          );
+        } else {
+          this.showTransientAmbientNotice("いまの空を見ながら考え中…", "✨ AI更新中", 6000);
+          void this.requestAiAmbientComment("ambient", true);
+        }
       } else if (action === "save-api-key") {
         const input = this.settingsBodyEl.querySelector<HTMLInputElement>(".api-key-input");
         if (input) {
@@ -1733,10 +1986,16 @@ class LuminaApp {
           saveSettings(this.settings);
           this.updateChatModeBadge();
           this.renderSettingsBody();
-          this.showBubble(
-            this.settings.geminiApiKey ? "AI会話モードを有効にしました！" : "ローカル会話モードに切り替えました！",
-            3200
+          this.showTransientAmbientNotice(
+            this.settings.geminiApiKey
+              ? "AIモードを有効にしました！天気や時間帯に合わせて話しかけますね✨"
+              : "ローカルモードに切り替えました！",
+            this.settings.geminiApiKey ? "✨ AIモードON" : "💬 ローカルモード",
+            4000
           );
+          if (this.settings.geminiApiKey && this.settings.aiAmbientEnabled) {
+            void this.requestAiAmbientComment("ambient", true);
+          }
         }
       }
     });
@@ -1914,6 +2173,15 @@ class LuminaApp {
       } else if (key === "ambientCommentEnabled") {
         this.settings.ambientCommentEnabled = input.checked;
         this.updateAmbientComment();
+      } else if (key === "aiAmbientEnabled") {
+        this.settings.aiAmbientEnabled = input.checked;
+        saveSettings(this.settings);
+        if (input.checked) {
+          void this.requestAiAmbientComment("ambient", false);
+        } else {
+          this.updateAmbientComment();
+        }
+        return;
       } else if (key === "rainChromaticEnabled") {
         this.settings.rainChromaticEnabled = input.checked;
         this.ambient.setRainChromaticEnabled(input.checked);

@@ -91,6 +91,7 @@ export interface AppSettings {
   wakeReactionEnabled: boolean;
   wakePoses: Record<CharacterId, CompanionPose[]>;
   ambientCommentEnabled: boolean;
+  aiAmbientEnabled: boolean;
   theme: BackgroundThemeId;
   dayNightMode: DayNightMode;
   particlesEnabled: boolean;

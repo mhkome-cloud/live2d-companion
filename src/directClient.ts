@@ -428,6 +428,87 @@ export async function callGeminiDirect(opts: {
   };
 }
 
+export interface AmbientContext {
+  trigger: "ambient" | "tap" | "doubletap";
+  hour: number;
+  minute: number;
+  weekday: string;
+  weatherLabel: string;
+  temperatureC: number | null;
+  tempEffectLabel: string;
+  isDay: boolean;
+  moonName: string;
+  moonAge: number;
+}
+
+export function buildAmbientUserPrompt(ctx: AmbientContext): string {
+  const timeStr = `${String(ctx.hour).padStart(2, "0")}:${String(ctx.minute).padStart(2, "0")}（${ctx.weekday}曜）`;
+  const tempStr =
+    ctx.temperatureC !== null ? `${ctx.temperatureC}℃（体感: ${ctx.tempEffectLabel}）` : ctx.tempEffectLabel;
+  const skyStr = ctx.isDay ? "昼" : `夜（月齢${ctx.moonAge}・${ctx.moonName}）`;
+
+  let directive = "";
+  if (ctx.trigger === "tap" || ctx.trigger === "doubletap") {
+    directive =
+      ctx.trigger === "doubletap"
+        ? "ユーザーがロック画面のあなたを2回トントンとタップして構ってくれました！今の天気・気温・時間帯も少し交えて、嬉しそうに可愛くひとこと反応してください（1〜2文、55文字以内）。"
+        : "ユーザーがロック画面のあなたをそっとタップしました！今の時間帯や外の天気・気温に軽く触れつつ、親しみやすくひとこと反応してください（1〜2文、55文字以内）。";
+  } else if (ctx.hour >= 5 && ctx.hour < 11) {
+    directive =
+      "朝の時間帯です。おはようの挨拶と一緒に、今の天気と気温に合った服装や傘のワンポイントアドバイスを優しく伝えてください（1〜2文、55文字以内）。";
+  } else if (ctx.hour >= 21 || ctx.hour < 5) {
+    directive =
+      "夜の時間帯です。今日一日のねぎらいと一緒に、今夜の月齢や外の天気・冷え込みについて穏やかにひとこと話しかけてください（1〜2文、55文字以内）。";
+  } else if (ctx.hour >= 17 && ctx.hour < 21) {
+    directive =
+      "夕方〜帰宅の時間帯です。お疲れさまの気持ちと一緒に、外の天気や気温を気遣うひとことを伝えてください（1〜2文、55文字以内）。";
+  } else {
+    directive =
+      "昼間の時間帯です。スマホという魔法の窓から外を見ている感覚で、今の天気や気温に寄り添う自然なひとことを話しかけてください（1〜2文、55文字以内）。";
+  }
+
+  return `現在の状況:\n- 時刻: ${timeStr}\n- 天気: ${ctx.weatherLabel}\n- 気温: ${tempStr}\n- 空の様子: ${skyStr}\n\n指示: ${directive}`;
+}
+
+export async function callGeminiAmbientDirect(opts: {
+  apiKey: string;
+  character: CharacterId;
+  context: AmbientContext;
+}): Promise<DirectChatResult | null> {
+  const prompt = buildAmbientUserPrompt(opts.context);
+  const res = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": opts.apiKey,
+    },
+    body: JSON.stringify({
+      model: "gemini-helium",
+      system_instruction: SYSTEM_PROMPTS[opts.character],
+      input: prompt,
+      store: false,
+      generation_config: {
+        thinking_level: "low",
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Gemini Ambient HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as Record<string, unknown>;
+  const rawText = extractTextFromInteractionResponse(data);
+  const parsed = parseModelJson(rawText, opts.character);
+  if (!parsed) return null;
+
+  return {
+    ...parsed,
+    source: "gemini",
+    interactionId: null,
+  };
+}
+
 function mapWmoCodeToEffect(code: number): { effect: ResolvedWeatherEffect; label: string } {
   if (code === 0 || code === 1) return { effect: "clear", label: "晴れ" };
   if (code === 2) return { effect: "partly_cloudy", label: "晴れ時々くもり" };

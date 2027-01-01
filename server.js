@@ -456,6 +456,44 @@ app.post("/api/chat", async (req, res) => {
   }
 });
 
+app.post("/api/ambient", async (req, res) => {
+  const { character = "female", prompt = "" } = req.body || {};
+  const userPrompt = typeof prompt === "string" ? prompt.trim() : "";
+  if (!userPrompt) {
+    return res.status(400).json({ error: "prompt is required" });
+  }
+
+  const charKey = character in CHARACTER_PROFILES ? character : "female";
+  const profile = CHARACTER_PROFILES[charKey];
+  const headerKey = req.get("x-gemini-api-key")?.trim();
+  const apiKey = headerKey || process.env.GEMINI_API_KEY || "";
+
+  if (!apiKey) {
+    return res.status(200).json({ source: "local", reply: null });
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const interaction = await ai.interactions.create({
+      model: "gemini-helium",
+      system_instruction: profile.systemPrompt,
+      input: userPrompt,
+      store: false,
+      generation_config: {
+        thinking_level: "low",
+      },
+    });
+    const parsed = parseModelJson(interaction.output_text || "", charKey);
+    if (parsed) {
+      return res.json({ ...parsed, source: "gemini" });
+    }
+    return res.json({ source: "local", reply: null });
+  } catch (err) {
+    console.warn("Gemini ambient fallback:", err?.message || err);
+    return res.json({ source: "local", reply: null });
+  }
+});
+
 // Serve built Vite static files
 const distDir = path.join(__dirname, "dist");
 app.use(express.static(distDir));
